@@ -1,0 +1,375 @@
+export type OrderStatus =
+  | 'confirmado'
+  | 'preparando'
+  | 'en_transito'
+  | 'en_reparto'
+  | 'entregado';
+
+export type PaymentMethod = 'visa' | 'credito' | 'yape' | 'plin' | 'contra_entrega';
+
+export type PaymentMode = 'full' | 'partial' | 'cod';
+
+export type SunatDocType = '1' | '6' | '4'; // 1=DNI, 6=RUC, 4=Carnet Extranjeria
+export type SunatReceiptType = '03' | '01'; // 03=Boleta, 01=Factura
+export type SunatCompType = '10' | '01' | '03' | '09' | '07'; // 10=Proforma, 01=Factura, 03=Boleta, 09=Guia Remision, 07=Nota Credito
+export type SunatEstado =
+  | 'pendiente'
+  | 'aceptada'
+  | 'convertida'
+  | 'rechazada'
+  | 'anulada'
+  | 'no_recibida';
+export type DeliveryType = 'DELIVERY' | 'LOCAL';
+
+export interface StoreLocal {
+  id: number;
+  nombre: string;
+  tipo: 'ALMACEN' | 'TIENDA';
+  direccion: string;
+  telefono: string;
+  numeroSerie?: number;
+}
+
+export interface EmisorConfig {
+  id: number;
+  tipodoc: string;
+  ruc: string;
+  razonSocial: string;
+  nombreComercial: string;
+  direccion: string;
+  pais: string;
+  departamento: string;
+  provincia: string;
+  distrito: string;
+  ubigeo: string;
+  telefono: string;
+}
+
+export interface SunatSeries {
+  id: number;
+  tipocomp: SunatCompType;
+  serie: string;
+  correlativo: number;
+  localId: number;
+}
+
+export interface UbigeoEntry {
+  ubigeo: string;
+  distrito: string;
+  provincia: string;
+  departamento: string;
+}
+
+export interface Product {
+  id: number;
+  sku: string;
+  name: string;
+  brand: string;
+  category: string;
+  description: string;
+  price: number;
+  compareAtPrice: number | null;
+  stock: number;
+  imageUrl: string;
+  imagePosition?: string;
+  rating: number;
+  reviewCount: number;
+  shippingLabel: string;
+  specs: string[];
+  variants: string[];
+  featured: boolean;
+  createdAt: string;
+}
+
+export interface CartItem {
+  product: Product;
+  quantity: number;
+  variant: string;
+}
+
+export interface OrderItem {
+  id?: number;
+  productId: number;
+  name: string;
+  imageUrl: string;
+  variant: string;
+  unitPrice: number;
+  quantity: number;
+}
+
+export interface TrackingEvent {
+  id: number;
+  orderId: number;
+  status: OrderStatus;
+  title: string;
+  location: string;
+  description: string;
+  courier: string;
+  progressPercent: number;
+  timestamp: string;
+}
+
+export interface Order {
+  id: number;
+  trackingCode: string;
+  customerName: string;
+  customerEmail: string;
+  customerPhone: string;
+  receiptType: SunatReceiptType;
+  docType: SunatDocType;
+  docNumber: string;
+  businessName: string;
+  deliveryType: DeliveryType;
+  pickupLocalId: number | null;
+  pickupLocalName: string;
+  shippingAddress: string;
+  shippingDistrict: string;
+  shippingReference: string;
+  paymentMethod: PaymentMethod;
+  paymentDetails: string;
+  subtotal: number;
+  opGravadas: number;
+  igvAmount: number;
+  shippingCost: number;
+  total: number;
+  paidUpfront: number;
+  balanceDueOnDelivery: number;
+  status: OrderStatus;
+  courier: string;
+  estimatedDelivery: string;
+  // SUNAT billing fields (Proforma '10' -> Factura '01' / Boleta '03')
+  tipocomp: '10' | '01' | '03';
+  serie: string;
+  correlativo: number;
+  estadoSunat: SunatEstado;
+  pagoVerificado: boolean;
+  proformaOrigenId: number | null;
+  ventaConvertidaId: number | null;
+  xmlFilename: string;
+  hasXml: boolean;
+  items: OrderItem[];
+  trackingEvents: TrackingEvent[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface GuiaRemisionItem {
+  id?: number;
+  item: number;
+  codigoProducto: string;
+  descripcion: string;
+  cantidad: number;
+  unidad: string;
+}
+
+export interface GuiaRemision {
+  id: number;
+  serie: string;
+  correlativo: number;
+  fechaEmision: string;
+  horaEmision: string;
+  fechaTraslado: string;
+  codmotivo: string;
+  descripcionMotivo: string;
+  modalidadTransporte: 'PRIVADO' | 'PUBLICO';
+  pesoTotal: number;
+  unidadPeso: 'KGM' | 'TNE';
+  numBultos: number | null;
+  tipodocDestinatario: SunatDocType;
+  rucDestinatario: string;
+  razonSocialDestinatario: string;
+  direccionDestinatario: string;
+  ubigeoPartida: string;
+  direccionPartida: string;
+  ubigeoLlegada: string;
+  direccionLlegada: string;
+  docReferenciaTipo: string;
+  docReferenciaSerie: string;
+  docReferenciaNumero: number | null;
+  vehiculoPlaca: string;
+  conductorTipoDoc: string;
+  conductorNroDoc: string;
+  conductorNombre: string;
+  conductorLicencia: string;
+  transportistaRuc: string;
+  transportistaRazonSocial: string;
+  transportistaRegistroMtc: string;
+  observaciones: string;
+  estadoSunat: SunatEstado;
+  xmlFilename: string;
+  items: GuiaRemisionItem[];
+  createdAt: string;
+}
+
+export interface NotaCreditoItem {
+  id?: number;
+  item: number;
+  productId: number;
+  descripcion: string;
+  cantidad: number;
+  valorUnitario: number;
+  precioUnitario: number;
+  igv: number;
+  valorTotal: number;
+  importeTotal: number;
+  unidad: string;
+}
+
+export interface NotaCredito {
+  id: number;
+  serie: string;
+  correlativo: number;
+  fechaEmision: string;
+  codmoneda: string;
+  opGravadas: number;
+  igv: number;
+  total: number;
+  docType: SunatDocType;
+  docNumber: string;
+  razonSocial: string;
+  direccion: string;
+  ventaRefId: number | null;
+  tipocompRef: '01' | '03';
+  serieRef: string;
+  correlativoRef: number;
+  codmotivo: string;
+  motivoDescripcion: string;
+  estadoSunat: SunatEstado;
+  xmlFilename: string;
+  items: NotaCreditoItem[];
+  createdAt: string;
+}
+
+export interface StoreStats {
+  totalRevenue: number;
+  totalOrders: number;
+  activeShipments: number;
+  totalProducts: number;
+  lowStockCount: number;
+  averageTicket: number;
+  pendingProformas: number;
+  emittedInvoices: number;
+  dbEngine: string;
+  hostingerCompatible: string;
+}
+
+export interface PushNotificationItem {
+  id: string;
+  title: string;
+  body: string;
+  trackingCode?: string;
+  type: 'order' | 'shipping' | 'catalog';
+  timestamp: string;
+  read: boolean;
+}
+
+export const ORDER_STATUS_META: Record<
+  OrderStatus,
+  { label: string; shortLabel: string; progress: number; defaultTitle: string; defaultLocation: string }
+> = {
+  confirmado: {
+    label: 'Pedido confirmado',
+    shortLabel: 'Confirmado',
+    progress: 15,
+    defaultTitle: 'Pago verificado y pedido registrado',
+    defaultLocation: 'Centro Comercial Mercova — Lima',
+  },
+  preparando: {
+    label: 'Preparando paquete',
+    shortLabel: 'Empacando',
+    progress: 38,
+    defaultTitle: 'Control de calidad y embalaje sellado',
+    defaultLocation: 'Almacén Central — Surquillo, Lima',
+  },
+  en_transito: {
+    label: 'En tránsito',
+    shortLabel: 'En tránsito',
+    progress: 65,
+    defaultTitle: 'Despachado hacia estación de distribución',
+    defaultLocation: 'Hub Logístico Express — Callao / Lima',
+  },
+  en_reparto: {
+    label: 'En reparto local',
+    shortLabel: 'En reparto',
+    progress: 88,
+    defaultTitle: 'El repartidor está en camino a tu dirección',
+    defaultLocation: 'Unidad GPS en ruta hacia tu distrito',
+  },
+  entregado: {
+    label: 'Entregado',
+    shortLabel: 'Entregado',
+    progress: 100,
+    defaultTitle: 'Pedido entregado con conformidad digital',
+    defaultLocation: 'Dirección de destino',
+  },
+};
+
+export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
+  visa: 'Visa Débito / Crédito',
+  credito: 'Tarjeta de Crédito (Mastercard / Amex)',
+  yape: 'Yape',
+  plin: 'Plin',
+  contra_entrega: 'Efectivo / Contra entrega',
+};
+
+export const SUNAT_DOC_LABELS: Record<SunatDocType, string> = {
+  '1': 'DNI',
+  '6': 'RUC',
+  '4': 'Carnet de Extranjería',
+};
+
+export const SUNAT_RECEIPT_LABELS: Record<SunatReceiptType, string> = {
+  '03': 'Boleta Electrónica',
+  '01': 'Factura Electrónica',
+};
+
+export const SUNAT_COMP_LABELS: Record<SunatCompType, string> = {
+  '10': 'Proforma Web',
+  '01': 'Factura Electrónica',
+  '03': 'Boleta de Venta Electrónica',
+  '09': 'Guía de Remisión Electrónica',
+  '07': 'Nota de Crédito Electrónica',
+};
+
+// Catálogo 09 SUNAT: Motivos de Nota de Crédito
+export const SUNAT_NC_MOTIVOS: Array<{ codigo: string; descripcion: string }> = [
+  { codigo: '01', descripcion: 'Anulación de la operación' },
+  { codigo: '02', descripcion: 'Anulación por error en el RUC' },
+  { codigo: '03', descripcion: 'Corrección por error en la descripción' },
+  { codigo: '04', descripcion: 'Descuento global' },
+  { codigo: '05', descripcion: 'Descuento por ítem' },
+  { codigo: '06', descripcion: 'Devolución total' },
+  { codigo: '07', descripcion: 'Devolución por ítem' },
+  { codigo: '09', descripcion: 'Disminución en el valor' },
+];
+
+// Catálogo 20 SUNAT: Motivos de Traslado (Guía de Remisión)
+export const SUNAT_GRE_MOTIVOS: Array<{ codigo: string; descripcion: string }> = [
+  { codigo: '01', descripcion: 'Venta' },
+  { codigo: '02', descripcion: 'Compra' },
+  { codigo: '04', descripcion: 'Traslado entre establecimientos de la misma empresa' },
+  { codigo: '14', descripcion: 'Venta sujeta a confirmación del comprador' },
+  { codigo: '18', descripcion: 'Traslado emisor itinerante CP' },
+  { codigo: '13', descripcion: 'Otros' },
+];
+
+export const STORE_CATEGORIES = [
+  'Todos',
+  'Audio',
+  'Wearables',
+  'Café y Hogar',
+  'Computación',
+  'Accesorios',
+  'Iluminación',
+] as const;
+
+export function formatPEN(amount: number): string {
+  return `S/ ${amount.toLocaleString('es-PE', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+export function formatSunatCorrelativo(n: number): string {
+  return String(Math.max(1, n)).padStart(8, '0');
+}
