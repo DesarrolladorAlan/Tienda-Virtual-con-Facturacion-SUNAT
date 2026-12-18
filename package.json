@@ -6,6 +6,10 @@
   "engines": {
     "node": ">=22"
   },
+  "trustedDependencies": [
+    "better-sqlite3",
+    "esbuild"
+  ],
   "scripts": {
     "dev": "tsx server.ts",
     "start": "node server.ts",

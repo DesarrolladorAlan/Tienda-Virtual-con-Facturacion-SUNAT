@@ -5,7 +5,6 @@ import fs from 'fs';
 import http from 'http';
 import multer from 'multer';
 import path from 'path';
-import { createServer as createViteServer } from 'vite';
 import { WebSocket, WebSocketServer } from 'ws';
 import { storeDb } from './server/db.ts';
 import { padCorrelativo } from './server/sunat.ts';
@@ -21,10 +20,12 @@ import {
   type SunatReceiptType,
 } from './src/types.ts';
 
+const ROOT_DIR = import.meta.dirname || process.cwd();
+dotenv.config({ path: path.resolve(ROOT_DIR, '.env') });
 dotenv.config();
 
 const PORT = Number(process.env.PORT) || 3000;
-const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
+const UPLOADS_DIR = path.resolve(ROOT_DIR, 'uploads');
 if (!fs.existsSync(UPLOADS_DIR)) {
   fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 }
@@ -1333,7 +1334,7 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Archivo de integración no encontrado.' });
       return;
     }
-    const bridgeDir = path.resolve(process.cwd(), 'hostinger_php_bridge');
+    const bridgeDir = path.resolve(ROOT_DIR, 'hostinger_php_bridge');
     const filePath = path.resolve(bridgeDir, entry.filename);
     if (!filePath.startsWith(bridgeDir + path.sep) || !fs.existsSync(filePath)) {
       res.status(404).json({ error: 'Archivo aún no disponible.' });
@@ -1352,7 +1353,7 @@ async function startServer(): Promise<void> {
   });
 
   app.get('/favicon.ico', (_req, res) => {
-    const svgPath = path.resolve(process.cwd(), 'public', 'favicon.svg');
+    const svgPath = path.resolve(ROOT_DIR, 'public', 'favicon.svg');
     if (fs.existsSync(svgPath)) {
       res.type('image/svg+xml').sendFile(svgPath);
       return;
@@ -1363,15 +1364,23 @@ async function startServer(): Promise<void> {
   // ---------------------------------------------------------------------------
   // Frontend Mounting (Vite middleware in dev, dist in production)
   // ---------------------------------------------------------------------------
-  const isProd = process.env.NODE_ENV === 'production';
+  const distDir = path.resolve(ROOT_DIR, 'dist');
+  const hasBuiltDist = fs.existsSync(path.join(distDir, 'index.html'));
+  const isDevCli =
+    process.env.npm_lifecycle_event === 'dev' ||
+    process.argv.some((arg) => arg.includes('tsx')) ||
+    process.execArgv.some((arg) => arg.includes('tsx'));
+  const isProd =
+    process.env.NODE_ENV === 'production' || (hasBuiltDist && !isDevCli);
+
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));

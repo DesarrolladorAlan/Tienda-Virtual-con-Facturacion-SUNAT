@@ -45,7 +45,7 @@ import {
   type SunatVentaDetalleXmlItem,
 } from './sunat.ts';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DATA_DIR = path.resolve(import.meta.dirname || process.cwd(), '..', 'data');
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 }
