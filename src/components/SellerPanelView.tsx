@@ -512,6 +512,36 @@ export const SellerPanelView: React.FC<SellerPanelViewProps> = ({
     }
   };
 
+  const handleDownloadHostingerZip = async () => {
+    if (!adminToken) return;
+    try {
+      const res = await fetch('/api/admin/hostinger-package.zip', {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || 'No se pudo generar el ZIP para Hostinger.');
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'mercova_hostinger_public_html.zip';
+      document.body.appendChild(a);
+      try {
+        a.click();
+      } finally {
+        a.parentNode?.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      setFeedbackMsg(
+        'Paquete mercova_hostinger_public_html.zip descargado. Súbelo y descomprímelo en public_html/ en Hostinger.'
+      );
+    } catch (err) {
+      setFeedbackMsg(err instanceof Error ? err.message : 'Error al descargar paquete ZIP.');
+    }
+  };
+
   const handleToggleVerifyPayment = async (order: Order) => {
     if (!adminToken) return;
     try {
@@ -1818,18 +1848,26 @@ export const SellerPanelView: React.FC<SellerPanelViewProps> = ({
               </div>
               <div className="p-4 rounded-xl bg-[#FAF9F7] border border-slate-200/80">
                 <p className="text-xs font-semibold text-slate-900">
-                  Pasos en Hostinger (sin tocar tu sistema)
+                  Subir por ZIP directo a Hostinger (sin Node.js)
                 </p>
                 <ol className="mt-2 space-y-1.5 text-xs text-slate-600 list-decimal list-inside">
-                  <li>Importa <span className="font-mono">tienda_extension.sql</span> en phpMyAdmin (solo agrega tracking web).</li>
-                  <li>Sube <span className="font-mono">api.php</span>, <span className="font-mono">config_tienda.php</span> y <span className="font-mono">.htaccess</span> a <span className="font-mono">public_html/tienda/</span>.</li>
-                  <li>Coloca tus credenciales MySQL en <span className="font-mono">config_tienda.php</span>.</li>
-                  <li>Sube el build <span className="font-mono">dist/</span> junto a <span className="font-mono">api.php</span>.</li>
+                  <li>Descarga el <span className="font-semibold text-slate-900">ZIP listo para public_html</span>.</li>
+                  <li>En Hostinger hPanel → Administrador de archivos → entra a <span className="font-mono">public_html/</span> y descomprime el ZIP.</li>
+                  <li>Edita <span className="font-mono">config_tienda.php</span> y coloca tu clave de MySQL.</li>
+                  <li>En phpMyAdmin importa el SQL en <span className="font-mono">u619026678_db_k7m2x9</span>.</li>
                 </ol>
               </div>
             </div>
 
             <div className="pt-2 flex flex-wrap gap-2.5">
+              <button
+                type="button"
+                onClick={handleDownloadHostingerZip}
+                className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-xl transition-colors"
+              >
+                <Download className="w-4 h-4" />
+                <span>Descargar ZIP listo para public_html</span>
+              </button>
               <button
                 type="button"
                 onClick={() => handleDownloadBridgeFile('api.php')}

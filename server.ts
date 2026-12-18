@@ -5,6 +5,7 @@ import fs from 'fs';
 import http from 'http';
 import multer from 'multer';
 import path from 'path';
+import zlib from 'zlib';
 import { WebSocket, WebSocketServer } from 'ws';
 import { storeDb } from './server/db.ts';
 import { padCorrelativo } from './server/sunat.ts';
@@ -1343,6 +1344,155 @@ async function startServer(): Promise<void> {
     res.setHeader('Content-Type', entry.contentType);
     res.setHeader('Content-Disposition', `attachment; filename="${entry.filename}"`);
     res.sendFile(filePath);
+  });
+
+  const crc32Table = (() => {
+    const table = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) {
+        c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      }
+      table[i] = c >>> 0;
+    }
+    return table;
+  })();
+
+  const computeCrc32 = (buf: Buffer): number => {
+    if (typeof (zlib as unknown as { crc32?: (b: Buffer) => number }).crc32 === 'function') {
+      return (zlib as unknown as { crc32: (b: Buffer) => number }).crc32(buf) >>> 0;
+    }
+    let crc = 0xffffffff;
+    for (let i = 0; i < buf.length; i++) {
+      crc = crc32Table[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+  };
+
+  const buildZipArchive = (entries: Array<{ name: string; data: Buffer }>): Buffer => {
+    const localParts: Buffer[] = [];
+    const centralParts: Buffer[] = [];
+    let offset = 0;
+
+    for (const entry of entries) {
+      const nameBuf = Buffer.from(entry.name.replace(/\\/g, '/'), 'utf8');
+      const crc = computeCrc32(entry.data);
+      const compressed = zlib.deflateRawSync(entry.data, { level: 6 });
+
+      const localHeader = Buffer.alloc(30);
+      localHeader.writeUInt32LE(0x04034b50, 0); // Local file header signature
+      localHeader.writeUInt16LE(20, 4); // Version needed
+      localHeader.writeUInt16LE(0x0800, 6); // UTF-8 filename flag
+      localHeader.writeUInt16LE(8, 8); // Deflate compression
+      localHeader.writeUInt16LE(0, 10);
+      localHeader.writeUInt16LE(0x5421, 12);
+      localHeader.writeUInt32LE(crc, 14);
+      localHeader.writeUInt32LE(compressed.length, 18);
+      localHeader.writeUInt32LE(entry.data.length, 22);
+      localHeader.writeUInt16LE(nameBuf.length, 26);
+      localHeader.writeUInt16LE(0, 28);
+
+      localParts.push(localHeader, nameBuf, compressed);
+
+      const centralHeader = Buffer.alloc(46);
+      centralHeader.writeUInt32LE(0x02014b50, 0); // Central directory signature
+      centralHeader.writeUInt16LE(20, 4);
+      centralHeader.writeUInt16LE(20, 6);
+      centralHeader.writeUInt16LE(0x0800, 8);
+      centralHeader.writeUInt16LE(8, 10);
+      centralHeader.writeUInt16LE(0, 12);
+      centralHeader.writeUInt16LE(0x5421, 14);
+      centralHeader.writeUInt32LE(crc, 16);
+      centralHeader.writeUInt32LE(compressed.length, 20);
+      centralHeader.writeUInt32LE(entry.data.length, 24);
+      centralHeader.writeUInt16LE(nameBuf.length, 28);
+      centralHeader.writeUInt16LE(0, 30);
+      centralHeader.writeUInt16LE(0, 32);
+      centralHeader.writeUInt16LE(0, 34);
+      centralHeader.writeUInt16LE(0, 36);
+      centralHeader.writeUInt32LE(0, 38);
+      centralHeader.writeUInt32LE(offset, 42);
+
+      centralParts.push(centralHeader, nameBuf);
+      offset += localHeader.length + nameBuf.length + compressed.length;
+    }
+
+    const centralDirSize = centralParts.reduce((sum, b) => sum + b.length, 0);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(0, 4);
+    eocd.writeUInt16LE(0, 6);
+    eocd.writeUInt16LE(entries.length, 8);
+    eocd.writeUInt16LE(entries.length, 10);
+    eocd.writeUInt32LE(centralDirSize, 12);
+    eocd.writeUInt32LE(offset, 16);
+    eocd.writeUInt16LE(0, 20);
+
+    return Buffer.concat([...localParts, ...centralParts, eocd]);
+  };
+
+  const collectDistFiles = (dir: string, baseDir: string, out: Array<{ name: string; data: Buffer }>) => {
+    if (!fs.existsSync(dir)) return;
+    for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, item.name);
+      const relPath = path.relative(baseDir, fullPath).replace(/\\/g, '/');
+      if (relPath.startsWith('assets/aistudio')) continue;
+      if (item.isDirectory()) {
+        collectDistFiles(fullPath, baseDir, out);
+      } else if (item.isFile()) {
+        out.push({ name: relPath, data: fs.readFileSync(fullPath) });
+      }
+    }
+  };
+
+  app.get('/api/admin/hostinger-package.zip', requireAdmin, (_req, res) => {
+    const buildDir = path.resolve(ROOT_DIR, 'dist');
+    if (!fs.existsSync(path.join(buildDir, 'index.html'))) {
+      res.status(400).json({
+        error: 'Primero ejecuta "npm run build" para compilar el frontend antes de generar el ZIP.',
+      });
+      return;
+    }
+
+    const entries: Array<{ name: string; data: Buffer }> = [];
+    collectDistFiles(buildDir, buildDir, entries);
+
+    const bridgeDir = path.resolve(ROOT_DIR, 'hostinger_php_bridge');
+    for (const file of ['api.php', 'config_tienda.php', '.htaccess']) {
+      const fp = path.join(bridgeDir, file);
+      if (fs.existsSync(fp)) {
+        entries.push({ name: file, data: fs.readFileSync(fp) });
+      }
+    }
+    for (const sqlFile of ['crear_base_datos_completa.sql', 'tienda_extension.sql']) {
+      const fp = path.join(bridgeDir, sqlFile);
+      if (fs.existsSync(fp)) {
+        entries.push({ name: `sql/${sqlFile}`, data: fs.readFileSync(fp) });
+      }
+    }
+
+    const guide = [
+      'INSTRUCCIONES PARA HOSTINGER (SUBIDA POR ZIP A public_html - SIN NODE.JS NI ERROR 503)',
+      '=====================================================================================',
+      '',
+      '1. En Hostinger hPanel -> Administrador de archivos -> entra a la carpeta public_html/.',
+      '   (Si tenías una app Node.js activa para este dominio, desactívala para que Apache/PHP sirva public_html/).',
+      '2. Sube este archivo mercova_hostinger_public_html.zip dentro de public_html/ y haz clic en "Extraer".',
+      '   Verifica que index.html, api.php, config_tienda.php y .htaccess queden directamente en public_html/.',
+      '3. Edita public_html/config_tienda.php y coloca tu clave de MySQL en DB_PASS (o defínela como variable DB_PASSWORD):',
+      '   - DB_NAME: u619026678_db_k7m2x9',
+      '   - DB_USER: u619026678_usr_a4f8c1',
+      '4. En phpMyAdmin selecciona la base de datos u619026678_db_k7m2x9:',
+      '   - Si está vacía, importa sql/crear_base_datos_completa.sql',
+      '   - Si ya tiene tus tablas del ERP, importa solo sql/tienda_extension.sql',
+      '5. Abre tu dominio en el navegador.',
+    ].join('\n');
+    entries.push({ name: 'LEEME_HOSTINGER.txt', data: Buffer.from(guide, 'utf8') });
+
+    const zipBuffer = buildZipArchive(entries);
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', 'attachment; filename="mercova_hostinger_public_html.zip"');
+    res.send(zipBuffer);
   });
 
   // ---------------------------------------------------------------------------
