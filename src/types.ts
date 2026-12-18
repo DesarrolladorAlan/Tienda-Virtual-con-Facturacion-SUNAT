@@ -43,6 +43,7 @@ export interface EmisorConfig {
   distrito: string;
   ubigeo: string;
   telefono: string;
+  hasApiToken?: boolean;
 }
 
 export interface SunatSeries {
@@ -124,6 +125,7 @@ export interface Order {
   pickupLocalName: string;
   shippingAddress: string;
   shippingDistrict: string;
+  shippingUbigeo?: string;
   shippingReference: string;
   paymentMethod: PaymentMethod;
   paymentDetails: string;
@@ -261,6 +263,194 @@ export interface PushNotificationItem {
   type: 'order' | 'shipping' | 'catalog';
   timestamp: string;
   read: boolean;
+}
+
+export interface DocumentoLookupResult {
+  found: boolean;
+  source: 'local' | 'json.pe' | 'apis.net.pe' | 'none';
+  tipodoc: SunatDocType;
+  nrodoc: string;
+  nombreCompleto: string;
+  nombres: string;
+  apellidoPaterno: string;
+  apellidoMaterno: string;
+  razonSocial: string;
+  direccion: string;
+  ubigeo: string;
+  departamento: string;
+  provincia: string;
+  distrito: string;
+  estado?: string;
+  condicion?: string;
+}
+
+export interface ClienteErp {
+  id: number;
+  tipodoc: SunatDocType;
+  nrodoc: string;
+  razonSocial: string;
+  direccion: string;
+  ubigeo: string;
+  telefono: string;
+  email: string;
+  createdAt: string;
+}
+
+export interface ProveedorErp {
+  id: number;
+  tipodoc: string;
+  ruc: string;
+  razonSocial: string;
+  direccion: string;
+  telefono: string;
+  email: string;
+  createdAt: string;
+}
+
+export interface TransportistaErp {
+  id: number;
+  ruc: string;
+  razonSocial: string;
+  registroMtc: string;
+  telefono: string;
+  createdAt: string;
+}
+
+export interface ConductorErp {
+  id: number;
+  tipoDoc: string;
+  nroDoc: string;
+  nombre: string;
+  licencia: string;
+  placa: string;
+}
+
+export interface CompraDetalleItem {
+  id?: number;
+  productId: number;
+  productName: string;
+  sku: string;
+  cantidad: number;
+  precioConIgv: number;
+  precioSinIgv: number;
+  igv: number;
+  total: number;
+}
+
+export interface CompraErp {
+  id: number;
+  tipoDocumento: string;
+  serie: string;
+  numero: string;
+  fechaEmision: string;
+  proveedorId: number | null;
+  proveedorNombre: string;
+  proveedorDoc: string;
+  localId: number;
+  localNombre: string;
+  moneda: string;
+  totalGravadas: number;
+  igv: number;
+  total: number;
+  observaciones: string;
+  items: CompraDetalleItem[];
+  createdAt: string;
+}
+
+export interface KardexMovimiento {
+  id: number;
+  productId: number;
+  sku: string;
+  productName: string;
+  localId: number;
+  localNombre: string;
+  fecha: string;
+  tipoMovimiento: 'ENTRADA' | 'SALIDA';
+  origen: 'COMPRA' | 'VENTA' | 'NOTA_CREDITO' | 'TRASLADO_INGRESO' | 'TRASLADO_SALIDA' | 'AJUSTE';
+  documentoRef: string;
+  detalle: string;
+  cantidad: number;
+  costoUnitario: number;
+  saldoPosterior: number;
+}
+
+export interface PagoRecibido {
+  id: number;
+  orderId: number | null;
+  comprobanteRef: string;
+  fechaPago: string;
+  clienteNombre: string;
+  clienteDoc: string;
+  monto: number;
+  moneda: string;
+  tipo: 'CONTADO' | 'ADELANTO' | 'CREDITO_INICIAL' | 'CUOTA_CREDITO';
+  metodoPago: string;
+  comprobantePago: string;
+  observacion: string;
+  creditoId: number | null;
+  cuotaId: number | null;
+  estado: 'registrado' | 'anulado';
+}
+
+export interface CuotaCreditoErp {
+  id: number;
+  creditoId: number;
+  numero: number;
+  fechaVencimiento: string;
+  monto: number;
+  saldoRestante: number;
+  estado: 'pendiente' | 'pagada' | 'amortizada' | 'anulada';
+}
+
+export interface CreditoErp {
+  id: number;
+  orderId: number;
+  comprobanteRef: string;
+  clienteNombre: string;
+  clienteDoc: string;
+  fechaCredito: string;
+  montoTotal: number;
+  cuotaInicial: number;
+  saldoPendiente: number;
+  moneda: string;
+  frecuencia: 'semanal' | 'quincenal' | 'mensual';
+  numCuotas: number;
+  estado: 'activo' | 'pagado' | 'anulado';
+  cuotas: CuotaCreditoErp[];
+}
+
+export interface TrasladoDetalleItem {
+  id?: number;
+  productId: number;
+  productName: string;
+  sku: string;
+  cantidad: number;
+}
+
+export interface TrasladoErp {
+  id: number;
+  fecha: string;
+  origenLocalId: number;
+  origenNombre: string;
+  destinoLocalId: number;
+  destinoNombre: string;
+  usuarioNombre: string;
+  observaciones: string;
+  estado: 'ACTIVO' | 'ANULADO';
+  items: TrasladoDetalleItem[];
+  createdAt: string;
+}
+
+export interface UsuarioErp {
+  id: number;
+  nombre: string;
+  usuario: string;
+  email: string;
+  rol: 'admin' | 'vendedor';
+  localId: number;
+  localNombre: string;
+  activo: boolean;
+  createdAt: string;
 }
 
 export const ORDER_STATUS_META: Record<

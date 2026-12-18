@@ -2,17 +2,26 @@ import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
 import type {
+  ClienteErp,
+  CompraDetalleItem,
+  CompraErp,
+  ConductorErp,
+  CreditoErp,
+  CuotaCreditoErp,
   DeliveryType,
   EmisorConfig,
   GuiaRemision,
   GuiaRemisionItem,
+  KardexMovimiento,
   NotaCredito,
   NotaCreditoItem,
   Order,
   OrderItem,
   OrderStatus,
+  PagoRecibido,
   PaymentMethod,
   Product,
+  ProveedorErp,
   StoreLocal,
   StoreStats,
   SunatCompType,
@@ -21,7 +30,10 @@ import type {
   SunatReceiptType,
   SunatSeries,
   TrackingEvent,
+  TransportistaErp,
+  TrasladoErp,
   UbigeoEntry,
+  UsuarioErp,
 } from '../src/types';
 import { SUNAT_GRE_MOTIVOS, SUNAT_NC_MOTIVOS } from '../src/types';
 import {
@@ -268,12 +280,182 @@ db.exec(`
     setting_value TEXT NOT NULL,
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
+
+  CREATE TABLE IF NOT EXISTS clientes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tipodoc TEXT NOT NULL DEFAULT '1',
+    nrodoc TEXT NOT NULL UNIQUE,
+    razon_social TEXT NOT NULL,
+    direccion TEXT NOT NULL DEFAULT '',
+    ubigeo TEXT NOT NULL DEFAULT '',
+    telefono TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS proveedores (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tipodoc TEXT NOT NULL DEFAULT '6',
+    ruc TEXT NOT NULL UNIQUE,
+    razon_social TEXT NOT NULL,
+    direccion TEXT NOT NULL DEFAULT '',
+    telefono TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS transportistas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ruc TEXT NOT NULL UNIQUE,
+    razon_social TEXT NOT NULL,
+    registro_mtc TEXT NOT NULL DEFAULT '',
+    telefono TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS conductores (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tipo_doc TEXT NOT NULL DEFAULT '1',
+    nro_doc TEXT NOT NULL UNIQUE,
+    nombre TEXT NOT NULL,
+    licencia TEXT NOT NULL,
+    placa TEXT NOT NULL DEFAULT ''
+  );
+
+  CREATE TABLE IF NOT EXISTS compras (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tipo_documento TEXT NOT NULL,
+    serie TEXT NOT NULL DEFAULT '',
+    numero TEXT NOT NULL DEFAULT '',
+    fecha_emision TEXT NOT NULL,
+    proveedor_id INTEGER,
+    proveedor_nombre TEXT NOT NULL,
+    proveedor_doc TEXT NOT NULL DEFAULT '',
+    local_id INTEGER NOT NULL DEFAULT 1,
+    moneda TEXT NOT NULL DEFAULT 'PEN',
+    total_gravadas REAL NOT NULL DEFAULT 0,
+    igv REAL NOT NULL DEFAULT 0,
+    total REAL NOT NULL DEFAULT 0,
+    observaciones TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS compra_detalle (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    compra_id INTEGER NOT NULL,
+    product_id INTEGER NOT NULL,
+    product_name TEXT NOT NULL,
+    sku TEXT NOT NULL DEFAULT '',
+    cantidad REAL NOT NULL,
+    precio_con_igv REAL NOT NULL,
+    precio_sin_igv REAL NOT NULL,
+    igv REAL NOT NULL,
+    total REAL NOT NULL,
+    FOREIGN KEY (compra_id) REFERENCES compras(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS kardex_movimientos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL,
+    local_id INTEGER NOT NULL DEFAULT 1,
+    fecha TEXT NOT NULL DEFAULT (datetime('now')),
+    tipo_movimiento TEXT NOT NULL,
+    origen TEXT NOT NULL,
+    documento_ref TEXT NOT NULL,
+    detalle TEXT NOT NULL DEFAULT '',
+    cantidad REAL NOT NULL,
+    costo_unitario REAL NOT NULL DEFAULT 0,
+    saldo_posterior REAL NOT NULL DEFAULT 0
+  );
+
+  CREATE TABLE IF NOT EXISTS pagos_recibidos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_id INTEGER,
+    comprobante_ref TEXT NOT NULL DEFAULT '',
+    fecha_pago TEXT NOT NULL DEFAULT (datetime('now')),
+    cliente_nombre TEXT NOT NULL,
+    cliente_doc TEXT NOT NULL DEFAULT '',
+    monto REAL NOT NULL,
+    moneda TEXT NOT NULL DEFAULT 'PEN',
+    tipo TEXT NOT NULL DEFAULT 'CONTADO',
+    metodo_pago TEXT NOT NULL DEFAULT 'Efectivo',
+    comprobante_pago TEXT NOT NULL DEFAULT '',
+    observacion TEXT NOT NULL DEFAULT '',
+    credito_id INTEGER,
+    cuota_id INTEGER,
+    estado TEXT NOT NULL DEFAULT 'registrado'
+  );
+
+  CREATE TABLE IF NOT EXISTS creditos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_id INTEGER NOT NULL,
+    comprobante_ref TEXT NOT NULL,
+    cliente_nombre TEXT NOT NULL,
+    cliente_doc TEXT NOT NULL DEFAULT '',
+    fecha_credito TEXT NOT NULL,
+    monto_total REAL NOT NULL,
+    cuota_inicial REAL NOT NULL DEFAULT 0,
+    saldo_pendiente REAL NOT NULL,
+    moneda TEXT NOT NULL DEFAULT 'PEN',
+    frecuencia TEXT NOT NULL DEFAULT 'mensual',
+    num_cuotas INTEGER NOT NULL DEFAULT 1,
+    estado TEXT NOT NULL DEFAULT 'activo',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS cuota_credito (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    credito_id INTEGER NOT NULL,
+    numero INTEGER NOT NULL,
+    fecha_vencimiento TEXT NOT NULL,
+    monto REAL NOT NULL,
+    saldo_restante REAL NOT NULL,
+    estado TEXT NOT NULL DEFAULT 'pendiente',
+    FOREIGN KEY (credito_id) REFERENCES creditos(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS traslados (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fecha TEXT NOT NULL,
+    origen_local_id INTEGER NOT NULL,
+    destino_local_id INTEGER NOT NULL,
+    usuario_nombre TEXT NOT NULL DEFAULT 'Administrador',
+    observaciones TEXT NOT NULL DEFAULT '',
+    estado TEXT NOT NULL DEFAULT 'ACTIVO',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS traslado_detalle (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    traslado_id INTEGER NOT NULL,
+    product_id INTEGER NOT NULL,
+    product_name TEXT NOT NULL,
+    sku TEXT NOT NULL DEFAULT '',
+    cantidad REAL NOT NULL,
+    FOREIGN KEY (traslado_id) REFERENCES traslados(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS usuarios_erp (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nombre TEXT NOT NULL,
+    usuario TEXT NOT NULL UNIQUE,
+    email TEXT NOT NULL DEFAULT '',
+    rol TEXT NOT NULL DEFAULT 'vendedor',
+    local_id INTEGER NOT NULL DEFAULT 1,
+    activo INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
 `);
 
 // Safe migrations for existing SQLite databases
 const localCols = db.prepare('PRAGMA table_info(locales)').all() as Array<{ name: string }>;
 if (!localCols.some((c) => c.name === 'numero_serie')) {
   db.exec('ALTER TABLE locales ADD COLUMN numero_serie INTEGER NOT NULL DEFAULT 1');
+}
+
+const emisorCols = db.prepare('PRAGMA table_info(emisor_config)').all() as Array<{ name: string }>;
+if (!emisorCols.some((c) => c.name === 'jsonpe_token')) {
+  db.exec("ALTER TABLE emisor_config ADD COLUMN jsonpe_token TEXT NOT NULL DEFAULT ''");
 }
 
 const orderCols = db.prepare('PRAGMA table_info(orders)').all() as Array<{ name: string }>;
@@ -288,6 +470,7 @@ const missingOrderCols: Array<[string, string]> = [
   ['delivery_type', "TEXT NOT NULL DEFAULT 'DELIVERY'"],
   ['pickup_local_id', 'INTEGER'],
   ['pickup_local_name', "TEXT NOT NULL DEFAULT ''"],
+  ['shipping_ubigeo', "TEXT NOT NULL DEFAULT ''"],
   ['op_gravadas', 'REAL NOT NULL DEFAULT 0'],
   ['igv_amount', 'REAL NOT NULL DEFAULT 0'],
   ['tipocomp', "TEXT NOT NULL DEFAULT '10'"],
@@ -326,6 +509,7 @@ function mapEmisorRow(row: Record<string, unknown>): EmisorConfig {
     distrito: String(row.distrito || ''),
     ubigeo: String(row.ubigeo || '150122'),
     telefono: String(row.telefono || ''),
+    hasApiToken: Boolean(String(row.jsonpe_token || '').trim() || process.env.JSONPE_API_TOKEN),
   };
 }
 
@@ -411,6 +595,7 @@ function mapOrderRow(row: Record<string, unknown>): Order {
     pickupLocalName: String(row.pickup_local_name || ''),
     shippingAddress: String(row.shipping_address),
     shippingDistrict: String(row.shipping_district),
+    shippingUbigeo: String(row.shipping_ubigeo || ''),
     shippingReference: String(row.shipping_reference || ''),
     paymentMethod: String(row.payment_method) as PaymentMethod,
     paymentDetails: String(row.payment_details),
@@ -1162,6 +1347,56 @@ function seedInitialData(): void {
       "UPDATE sunat_series SET correlativo = MAX(correlativo, ?) WHERE tipocomp = '10' AND serie = 'P001'"
     ).run(legacyRows.length);
   }
+
+  // Seed initial ERP staff directory, proveedores, transportistas, conductores, clientes & pagos if empty
+  const provCnt = db.prepare('SELECT COUNT(*) as c FROM proveedores').get() as { c: number };
+  if (provCnt.c === 0) {
+    db.prepare(
+      `INSERT INTO proveedores (tipodoc, ruc, razon_social, direccion, telefono, email)
+       VALUES ('6', '20512849011', 'IMPORTADORA TECNOLÓGICA DEL PERÚ S.A.C.', 'Av. Argentina 2410, Cercado de Lima', '01-4289100', 'compras@importadoratech.pe')`
+    ).run();
+  }
+  const transpCnt = db.prepare('SELECT COUNT(*) as c FROM transportistas').get() as { c: number };
+  if (transpCnt.c === 0) {
+    db.prepare(
+      `INSERT INTO transportistas (ruc, razon_social, registro_mtc, telefono)
+       VALUES ('20601948271', 'EXPRESO LOGÍSTICO LIMA EXPRESS S.A.C.', 'MTC-15048291', '01-5554020')`
+    ).run();
+  }
+  const condCnt = db.prepare('SELECT COUNT(*) as c FROM conductores').get() as { c: number };
+  if (condCnt.c === 0) {
+    db.prepare(
+      `INSERT INTO conductores (tipo_doc, nro_doc, nombre, licencia, placa)
+       VALUES ('1', '44829103', 'CARLOS ALBERTO MENDOZA QUISPE', 'Q44829103', 'B4X-812')`
+    ).run();
+  }
+  const usrCnt = db.prepare('SELECT COUNT(*) as c FROM usuarios_erp').get() as { c: number };
+  if (usrCnt.c === 0) {
+    db.prepare(
+      `INSERT INTO usuarios_erp (nombre, usuario, email, rol, local_id, activo)
+       VALUES
+       ('Administrador General', 'admin', 'admin@mercova.pe', 'admin', 1, 1),
+       ('Vendedor Tienda Miraflores', 'vendedor1', 'ventas@mercova.pe', 'vendedor', 2, 1)`
+    ).run();
+  }
+  const cliCnt = db.prepare('SELECT COUNT(*) as c FROM clientes').get() as { c: number };
+  if (cliCnt.c === 0) {
+    db.prepare(
+      `INSERT OR IGNORE INTO clientes (tipodoc, nrodoc, razon_social, direccion, ubigeo, telefono, email)
+       SELECT doc_type, doc_number, COALESCE(NULLIF(business_name, ''), customer_name), shipping_address, COALESCE(shipping_ubigeo, ''), customer_phone, customer_email
+       FROM orders WHERE doc_number != '' GROUP BY doc_number`
+    ).run();
+  }
+  const pagoCnt = db.prepare('SELECT COUNT(*) as c FROM pagos_recibidos').get() as { c: number };
+  if (pagoCnt.c === 0) {
+    db.prepare(
+      `INSERT INTO pagos_recibidos (order_id, comprobante_ref, fecha_pago, cliente_nombre, cliente_doc, monto, moneda, tipo, metodo_pago, comprobante_pago, observacion)
+       SELECT id, serie || '-' || printf('%08d', correlativo), created_at, COALESCE(NULLIF(business_name, ''), customer_name), doc_number, paid_upfront, 'PEN',
+         CASE WHEN balance_due > 0 THEN 'ADELANTO' ELSE 'CONTADO' END,
+         payment_method, payment_details, 'Pago inicial pedido ' || tracking_code
+       FROM orders WHERE paid_upfront > 0`
+    ).run();
+  }
 }
 
 seedInitialData();
@@ -1225,7 +1460,18 @@ export const storeDb = {
     return mapEmisorRow(row);
   },
 
-  updateEmisor(payload: Partial<Omit<EmisorConfig, 'id'>>): EmisorConfig {
+  getJsonPeToken(): string {
+    const envTok = (process.env.JSONPE_API_TOKEN || '').trim();
+    if (envTok) return envTok;
+    const row = db
+      .prepare('SELECT jsonpe_token FROM emisor_config WHERE id = 1')
+      .get() as { jsonpe_token?: string } | undefined;
+    return String(row?.jsonpe_token || '').trim();
+  },
+
+  updateEmisor(
+    payload: Partial<Omit<EmisorConfig, 'id'>> & { jsonpeToken?: string }
+  ): EmisorConfig {
     const current = this.getEmisor();
     const ruc = (payload.ruc ?? current.ruc).replace(/\s+/g, '').trim();
     if (!/^(10|20)\d{9}$/.test(ruc)) {
@@ -1254,6 +1500,12 @@ export const storeDb = {
       ubigeo,
       (payload.telefono ?? current.telefono).trim()
     );
+
+    if (typeof payload.jsonpeToken === 'string') {
+      db.prepare('UPDATE emisor_config SET jsonpe_token = ? WHERE id = 1').run(
+        payload.jsonpeToken.trim()
+      );
+    }
     return this.getEmisor();
   },
 
@@ -1469,6 +1721,7 @@ export const storeDb = {
     pickupLocalId: number | null;
     shippingAddress: string;
     shippingDistrict: string;
+    shippingUbigeo?: string;
     shippingReference: string;
     paymentMethod: PaymentMethod;
     paymentDetails: string;
@@ -1563,12 +1816,12 @@ export const storeDb = {
             tracking_code, customer_name, customer_email, customer_phone,
             receipt_type, doc_type, doc_number, business_name,
             delivery_type, pickup_local_id, pickup_local_name,
-            shipping_address, shipping_district, shipping_reference,
+            shipping_address, shipping_district, shipping_ubigeo, shipping_reference,
             payment_method, payment_details, subtotal, op_gravadas, igv_amount, shipping_cost, total,
             paid_upfront, balance_due,
             status, courier, estimated_delivery,
             tipocomp, serie, correlativo, estado_sunat, pago_verificado
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmado', ?, ?, '10', ?, ?, 'pendiente', ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmado', ?, ?, '10', ?, ?, 'pendiente', ?)`
         )
         .run(
           trackingCode,
@@ -1584,6 +1837,7 @@ export const storeDb = {
           pickupLocalName,
           resolvedAddress,
           resolvedDistrict,
+          (input.shippingUbigeo || '').trim(),
           input.shippingReference,
           input.paymentMethod,
           input.paymentDetails,
@@ -1608,6 +1862,10 @@ export const storeDb = {
          VALUES (?, ?, ?, ?, ?, ?, ?)`
       );
       const decrementStock = db.prepare('UPDATE products SET stock = stock - ? WHERE id = ?');
+      const insertKardex = db.prepare(
+        `INSERT INTO kardex_movimientos (product_id, local_id, tipo_movimiento, origen, documento_ref, detalle, cantidad, costo_unitario, saldo_posterior)
+         VALUES (?, ?, 'SALIDA', 'VENTA', ?, ?, ?, ?, ?)`
+      );
 
       for (const vi of verifiedItems) {
         insertItem.run(
@@ -1620,6 +1878,58 @@ export const storeDb = {
           vi.quantity
         );
         decrementStock.run(vi.quantity, vi.productId);
+        const updatedProd = db.prepare('SELECT stock FROM products WHERE id = ?').get(vi.productId) as
+          | { stock: number }
+          | undefined;
+        insertKardex.run(
+          vi.productId,
+          input.pickupLocalId || 1,
+          `${profSerie.serie}-${padCorrelativo(profSerie.correlativo)}`,
+          `Pedido web ${trackingCode} · ${input.businessName || input.customerName}`,
+          vi.quantity,
+          vi.unitPrice,
+          Number(updatedProd?.stock || 0)
+        );
+      }
+
+      // Register/update cliente in ERP directory
+      if (input.docNumber.trim()) {
+        db.prepare(
+          `INSERT INTO clientes (tipodoc, nrodoc, razon_social, direccion, ubigeo, telefono, email)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(nrodoc) DO UPDATE SET
+             razon_social = COALESCE(NULLIF(excluded.razon_social, ''), clientes.razon_social),
+             direccion = COALESCE(NULLIF(excluded.direccion, ''), clientes.direccion),
+             ubigeo = COALESCE(NULLIF(excluded.ubigeo, ''), clientes.ubigeo),
+             telefono = COALESCE(NULLIF(excluded.telefono, ''), clientes.telefono),
+             email = COALESCE(NULLIF(excluded.email, ''), clientes.email)`
+        ).run(
+          input.docType,
+          input.docNumber.trim(),
+          (input.businessName || input.customerName).trim(),
+          resolvedAddress,
+          (input.shippingUbigeo || '').trim(),
+          input.customerPhone,
+          input.customerEmail
+        );
+      }
+
+      // Record initial payment in pagos_recibidos if paidUpfront > 0
+      if (paidUpfront > 0) {
+        db.prepare(
+          `INSERT INTO pagos_recibidos (order_id, comprobante_ref, cliente_nombre, cliente_doc, monto, moneda, tipo, metodo_pago, comprobante_pago, observacion)
+           VALUES (?, ?, ?, ?, ?, 'PEN', ?, ?, ?, ?)`
+        ).run(
+          orderId,
+          `${profSerie.serie}-${padCorrelativo(profSerie.correlativo)}`,
+          input.businessName || input.customerName,
+          input.docNumber.trim(),
+          paidUpfront,
+          balanceDue > 0 ? 'ADELANTO' : 'CONTADO',
+          input.paymentMethod,
+          input.paymentDetails,
+          `Pedido web ${trackingCode}`
+        );
       }
 
       const sunatDesc =
@@ -2466,5 +2776,1164 @@ export const storeDb = {
 
     lines.push('', 'SET FOREIGN_KEY_CHECKS = 1;', '');
     return lines.join('\n');
+  },
+
+  // ---------------------------------------------------------------------------
+  // ERP Staff Modules (Parity with FE NEXTISI PHP ERP)
+  // ---------------------------------------------------------------------------
+  createStaffSale(input: {
+    tipocomp: '10' | '01' | '03';
+    docType: SunatDocType;
+    docNumber: string;
+    businessName: string;
+    direccion: string;
+    ubigeo?: string;
+    telefono?: string;
+    email?: string;
+    localId: number;
+    formaPago: 'Contado' | 'Credito';
+    metodoPago: PaymentMethod;
+    cuotas?: number;
+    frecuencia?: 'semanal' | 'quincenal' | 'mensual';
+    cuotaInicial?: number;
+    items: Array<{ productId: number; quantity: number; unitPrice?: number }>;
+  }): Order {
+    const tx = db.transaction(() => {
+      if (!input.items || input.items.length === 0) {
+        throw new Error('Agrega al menos un producto al comprobante.');
+      }
+      const docNumber = input.docNumber.replace(/\s+/g, '').trim();
+      const businessName = input.businessName.trim();
+      if (input.tipocomp === '01' && (!/^(10|20)\d{9}$/.test(docNumber) || !businessName)) {
+        throw new Error('Para Factura (01) ingresa RUC de 11 dígitos y Razón Social.');
+      }
+      if (input.tipocomp === '03' && docNumber.length < 8) {
+        throw new Error('Para Boleta (03) ingresa un DNI o documento válido.');
+      }
+
+      let total = 0;
+      const verifiedItems: Array<{
+        productId: number;
+        name: string;
+        imageUrl: string;
+        variant: string;
+        unitPrice: number;
+        quantity: number;
+      }> = [];
+
+      for (const reqItem of input.items) {
+        const prod = this.getProductById(reqItem.productId);
+        if (!prod) throw new Error(`Producto #${reqItem.productId} no encontrado.`);
+        const qty = Math.max(1, Math.floor(reqItem.quantity));
+        if (prod.stock < qty) {
+          throw new Error(`Stock insuficiente para ${prod.name} (disponible: ${prod.stock}).`);
+        }
+        const unitPrice =
+          reqItem.unitPrice && reqItem.unitPrice > 0 ? Number(reqItem.unitPrice) : prod.price;
+        total += unitPrice * qty;
+        verifiedItems.push({
+          productId: prod.id,
+          name: prod.name,
+          imageUrl: prod.imageUrl,
+          variant: prod.variants[0] || 'Estándar',
+          unitPrice,
+          quantity: qty,
+        });
+      }
+
+      total = Number(total.toFixed(2));
+      const opGravadas = Number((total / 1.18).toFixed(2));
+      const igvAmount = Number((total - opGravadas).toFixed(2));
+      const local = this.getLocalById(input.localId) || this.listLocales()[0];
+      const allocated = allocateNextCorrelativo(input.tipocomp, null);
+      const emisor = this.getEmisor();
+      const now = new Date();
+      const fechaEmision = now.toISOString().slice(0, 10);
+      const horaEmision = now.toISOString().slice(11, 19);
+
+      let xmlFilename = '';
+      let xmlContent = '';
+      if (input.tipocomp === '01' || input.tipocomp === '03') {
+        const invoiceTipocomp: '01' | '03' = input.tipocomp;
+        xmlFilename = `${emisor.ruc}-${invoiceTipocomp}-${allocated.serie}-${padCorrelativo(allocated.correlativo)}.XML`;
+        const xmlItems: SunatVentaDetalleXmlItem[] = verifiedItems.map((it, idx) => {
+          const valorUnit = Number((it.unitPrice / 1.18).toFixed(4));
+          const importeTotal = Number((it.unitPrice * it.quantity).toFixed(2));
+          const valorTotal = Number((importeTotal / 1.18).toFixed(2));
+          const igv = Number((importeTotal - valorTotal).toFixed(2));
+          return {
+            item: idx + 1,
+            codigo: `PROD-${String(it.productId).padStart(4, '0')}`,
+            descripcion: it.name,
+            cantidad: it.quantity,
+            unidad: 'NIU',
+            valorUnitario: valorUnit,
+            precioUnitario: it.unitPrice,
+            igv,
+            valorTotal,
+            importeTotal,
+          };
+        });
+        xmlContent = buildInvoiceXml(
+          emisor,
+          {
+            tipodoc: input.docType,
+            nrodoc: docNumber || '00000000',
+            razonSocial: businessName || 'CLIENTE VARIOS',
+            direccion: input.direccion || 'Lima',
+          },
+          {
+            tipocomp: invoiceTipocomp,
+            serie: allocated.serie,
+            correlativo: allocated.correlativo,
+            fechaEmision,
+            horaEmision,
+            moneda: 'PEN',
+            opGravadas,
+            igv: igvAmount,
+            total,
+            formaPagoTipo: input.formaPago,
+            montoPendiente:
+              input.formaPago === 'Credito'
+                ? Math.max(0, total - Number(input.cuotaInicial || 0))
+                : 0,
+          },
+          xmlItems
+        );
+      }
+
+      const cuotaInicial =
+        input.formaPago === 'Credito' ? Math.max(0, Number(input.cuotaInicial || 0)) : total;
+      const balanceDue = Number(Math.max(0, total - cuotaInicial).toFixed(2));
+      const trackingCode = `${allocated.serie}-${padCorrelativo(allocated.correlativo)}`;
+
+      const orderRes = db
+        .prepare(
+          `INSERT INTO orders (
+            tracking_code, customer_name, customer_email, customer_phone,
+            receipt_type, doc_type, doc_number, business_name,
+            delivery_type, pickup_local_id, pickup_local_name,
+            shipping_address, shipping_district, shipping_ubigeo, shipping_reference,
+            payment_method, payment_details, subtotal, op_gravadas, igv_amount, shipping_cost, total,
+            paid_upfront, balance_due, status, courier, estimated_delivery,
+            tipocomp, serie, correlativo, estado_sunat, pago_verificado,
+            xml_filename, xml_content
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'LOCAL', ?, ?, ?, 'Venta en tienda', ?, 'Emisión directa personal', ?, ?, ?, ?, ?, 0, ?, ?, ?, 'entregado', ?, 'Entregado en tienda', ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          trackingCode,
+          businessName || 'Cliente Tienda',
+          (input.email || '').trim(),
+          (input.telefono || '').trim(),
+          input.tipocomp === '01' ? '01' : '03',
+          input.docType,
+          docNumber,
+          businessName || 'Cliente Tienda',
+          local?.id || 1,
+          local?.nombre || 'Tienda Principal',
+          input.direccion || local?.direccion || 'Lima',
+          (input.ubigeo || '').trim(),
+          input.metodoPago,
+          `${input.formaPago} (${input.metodoPago})`,
+          total,
+          opGravadas,
+          igvAmount,
+          total,
+          cuotaInicial,
+          balanceDue,
+          local?.nombre || 'Tienda Principal',
+          input.tipocomp,
+          allocated.serie,
+          allocated.correlativo,
+          (input.tipocomp === '01' || input.tipocomp === '03') ? 'aceptada' : 'pendiente',
+          input.formaPago === 'Contado' ? 1 : 0,
+          xmlFilename,
+          xmlContent
+        );
+
+      const orderId = Number(orderRes.lastInsertRowid);
+      const insItem = db.prepare(
+        `INSERT INTO order_items (order_id, product_id, name, image_url, variant, unit_price, quantity)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      );
+      const decStock = db.prepare('UPDATE products SET stock = stock - ? WHERE id = ?');
+      const insKardex = db.prepare(
+        `INSERT INTO kardex_movimientos (product_id, local_id, tipo_movimiento, origen, documento_ref, detalle, cantidad, costo_unitario, saldo_posterior)
+         VALUES (?, ?, 'SALIDA', 'VENTA', ?, ?, ?, ?, ?)`
+      );
+
+      for (const vi of verifiedItems) {
+        insItem.run(
+          orderId,
+          vi.productId,
+          vi.name,
+          vi.imageUrl,
+          vi.variant,
+          vi.unitPrice,
+          vi.quantity
+        );
+        decStock.run(vi.quantity, vi.productId);
+        const stRow = db.prepare('SELECT stock FROM products WHERE id = ?').get(vi.productId) as
+          | { stock: number }
+          | undefined;
+        insKardex.run(
+          vi.productId,
+          local?.id || 1,
+          trackingCode,
+          `Venta mostrador ${trackingCode} · ${businessName || 'Cliente'}`,
+          vi.quantity,
+          vi.unitPrice,
+          Number(stRow?.stock || 0)
+        );
+      }
+
+      db.prepare(
+        `INSERT INTO tracking_events (order_id, status, title, location, description, courier, progress_percent)
+         VALUES (?, 'entregado', ?, ?, ?, ?, 100)`
+      ).run(
+        orderId,
+        `${input.tipocomp === '10' ? 'Proforma' : input.tipocomp === '01' ? 'Factura' : 'Boleta'} ${trackingCode} emitida`,
+        local?.nombre || 'Tienda Mercova',
+        `Emitida por personal de tienda (${input.formaPago}).`,
+        local?.nombre || 'Tienda Mercova'
+      );
+
+      if (docNumber) {
+        db.prepare(
+          `INSERT INTO clientes (tipodoc, nrodoc, razon_social, direccion, ubigeo, telefono, email)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(nrodoc) DO UPDATE SET
+             razon_social = COALESCE(NULLIF(excluded.razon_social, ''), clientes.razon_social),
+             direccion = COALESCE(NULLIF(excluded.direccion, ''), clientes.direccion),
+             ubigeo = COALESCE(NULLIF(excluded.ubigeo, ''), clientes.ubigeo)`
+        ).run(
+          input.docType,
+          docNumber,
+          businessName || 'Cliente Tienda',
+          input.direccion || '',
+          (input.ubigeo || '').trim(),
+          (input.telefono || '').trim(),
+          (input.email || '').trim()
+        );
+      }
+
+      if (cuotaInicial > 0) {
+        db.prepare(
+          `INSERT INTO pagos_recibidos (order_id, comprobante_ref, cliente_nombre, cliente_doc, monto, moneda, tipo, metodo_pago, comprobante_pago, observacion)
+           VALUES (?, ?, ?, ?, ?, 'PEN', ?, ?, ?, ?)`
+        ).run(
+          orderId,
+          trackingCode,
+          businessName || 'Cliente Tienda',
+          docNumber,
+          cuotaInicial,
+          input.formaPago === 'Credito' ? 'CREDITO_INICIAL' : 'CONTADO',
+          input.metodoPago,
+          trackingCode,
+          `Emisión directa ${trackingCode}`
+        );
+      }
+
+      if (input.formaPago === 'Credito' && balanceDue > 0) {
+        const numCuotas = Math.max(1, Math.floor(input.cuotas || 1));
+        const freq = input.frecuencia || 'mensual';
+        const credRes = db
+          .prepare(
+            `INSERT INTO creditos (order_id, comprobante_ref, cliente_nombre, cliente_doc, fecha_credito, monto_total, cuota_inicial, saldo_pendiente, moneda, frecuencia, num_cuotas, estado)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PEN', ?, ?, 'activo')`
+          )
+          .run(
+            orderId,
+            trackingCode,
+            businessName || 'Cliente Tienda',
+            docNumber,
+            fechaEmision,
+            total,
+            cuotaInicial,
+            balanceDue,
+            freq,
+            numCuotas
+          );
+        const credId = Number(credRes.lastInsertRowid);
+        const baseCuota = Number((balanceDue / numCuotas).toFixed(2));
+        const insCuota = db.prepare(
+          `INSERT INTO cuota_credito (credito_id, numero, fecha_vencimiento, monto, saldo_restante, estado)
+           VALUES (?, ?, ?, ?, ?, 'pendiente')`
+        );
+        for (let i = 1; i <= numCuotas; i++) {
+          const d = new Date(now);
+          if (freq === 'semanal') d.setDate(d.getDate() + 7 * i);
+          else if (freq === 'quincenal') d.setDate(d.getDate() + 15 * i);
+          else d.setMonth(d.getMonth() + i);
+          const monto =
+            i === numCuotas
+              ? Number((balanceDue - baseCuota * (numCuotas - 1)).toFixed(2))
+              : baseCuota;
+          insCuota.run(credId, i, d.toISOString().slice(0, 10), monto, monto);
+        }
+      }
+
+      return orderId;
+    });
+
+    const id = tx();
+    return this.getOrderById(id)!;
+  },
+
+  findClienteByDoc(tipodoc: string, nrodoc: string): ClienteErp | null {
+    const clean = nrodoc.trim();
+    const row = db
+      .prepare('SELECT * FROM clientes WHERE nrodoc = ? AND tipodoc = ? LIMIT 1')
+      .get(clean, tipodoc) as Record<string, unknown> | undefined;
+    const fallback =
+      row ||
+      (db.prepare('SELECT * FROM clientes WHERE nrodoc = ? LIMIT 1').get(clean) as
+        | Record<string, unknown>
+        | undefined);
+    if (!fallback) return null;
+    return {
+      id: Number(fallback.id),
+      tipodoc: String(fallback.tipodoc) as SunatDocType,
+      nrodoc: String(fallback.nrodoc),
+      razonSocial: String(fallback.razon_social),
+      direccion: String(fallback.direccion || ''),
+      ubigeo: String(fallback.ubigeo || ''),
+      telefono: String(fallback.telefono || ''),
+      email: String(fallback.email || ''),
+      createdAt: String(fallback.created_at),
+    };
+  },
+
+  listClientes(q?: string): ClienteErp[] {
+    const query = (q || '').trim();
+    const rows = query
+      ? (db
+          .prepare(
+            'SELECT * FROM clientes WHERE nrodoc LIKE ? OR razon_social LIKE ? ORDER BY id DESC LIMIT 100'
+          )
+          .all(`%${query}%`, `%${query}%`) as Record<string, unknown>[])
+      : (db.prepare('SELECT * FROM clientes ORDER BY id DESC LIMIT 100').all() as Record<
+          string,
+          unknown
+        >[]);
+    return rows.map((r) => ({
+      id: Number(r.id),
+      tipodoc: String(r.tipodoc) as SunatDocType,
+      nrodoc: String(r.nrodoc),
+      razonSocial: String(r.razon_social),
+      direccion: String(r.direccion || ''),
+      ubigeo: String(r.ubigeo || ''),
+      telefono: String(r.telefono || ''),
+      email: String(r.email || ''),
+      createdAt: String(r.created_at),
+    }));
+  },
+
+  upsertCliente(input: {
+    id?: number;
+    tipodoc: SunatDocType;
+    nrodoc: string;
+    razonSocial: string;
+    direccion?: string;
+    ubigeo?: string;
+    telefono?: string;
+    email?: string;
+  }): ClienteErp {
+    const nrodoc = input.nrodoc.trim();
+    const razonSocial = input.razonSocial.trim();
+    if (!nrodoc || !razonSocial) {
+      throw new Error('Documento y Razón Social / Nombre son obligatorios.');
+    }
+    if (input.id) {
+      db.prepare(
+        `UPDATE clientes SET tipodoc = ?, nrodoc = ?, razon_social = ?, direccion = ?, ubigeo = ?, telefono = ?, email = ?
+         WHERE id = ?`
+      ).run(
+        input.tipodoc,
+        nrodoc,
+        razonSocial,
+        (input.direccion || '').trim(),
+        (input.ubigeo || '').trim(),
+        (input.telefono || '').trim(),
+        (input.email || '').trim(),
+        input.id
+      );
+      return this.findClienteByDoc(input.tipodoc, nrodoc)!;
+    }
+    db.prepare(
+      `INSERT INTO clientes (tipodoc, nrodoc, razon_social, direccion, ubigeo, telefono, email)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(nrodoc) DO UPDATE SET
+         tipodoc = excluded.tipodoc,
+         razon_social = excluded.razon_social,
+         direccion = excluded.direccion,
+         ubigeo = excluded.ubigeo,
+         telefono = excluded.telefono,
+         email = excluded.email`
+    ).run(
+      input.tipodoc,
+      nrodoc,
+      razonSocial,
+      (input.direccion || '').trim(),
+      (input.ubigeo || '').trim(),
+      (input.telefono || '').trim(),
+      (input.email || '').trim()
+    );
+    return this.findClienteByDoc(input.tipodoc, nrodoc)!;
+  },
+
+  deleteCliente(id: number): boolean {
+    return db.prepare('DELETE FROM clientes WHERE id = ?').run(id).changes > 0;
+  },
+
+  listProveedores(): ProveedorErp[] {
+    const rows = db.prepare('SELECT * FROM proveedores ORDER BY id DESC').all() as Record<
+      string,
+      unknown
+    >[];
+    return rows.map((r) => ({
+      id: Number(r.id),
+      tipodoc: String(r.tipodoc || '6'),
+      ruc: String(r.ruc),
+      razonSocial: String(r.razon_social),
+      direccion: String(r.direccion || ''),
+      telefono: String(r.telefono || ''),
+      email: String(r.email || ''),
+      createdAt: String(r.created_at),
+    }));
+  },
+
+  upsertProveedor(input: {
+    ruc: string;
+    razonSocial: string;
+    direccion?: string;
+    telefono?: string;
+    email?: string;
+  }): ProveedorErp {
+    const ruc = input.ruc.trim();
+    const razonSocial = input.razonSocial.trim();
+    if (!/^\d{8,11}$/.test(ruc) || !razonSocial) {
+      throw new Error('RUC/Doc válido y Razón Social del proveedor son obligatorios.');
+    }
+    db.prepare(
+      `INSERT INTO proveedores (tipodoc, ruc, razon_social, direccion, telefono, email)
+       VALUES ('6', ?, ?, ?, ?, ?)
+       ON CONFLICT(ruc) DO UPDATE SET
+         razon_social = excluded.razon_social,
+         direccion = excluded.direccion,
+         telefono = excluded.telefono,
+         email = excluded.email`
+    ).run(
+      ruc,
+      razonSocial,
+      (input.direccion || '').trim(),
+      (input.telefono || '').trim(),
+      (input.email || '').trim()
+    );
+    return this.listProveedores().find((p) => p.ruc === ruc)!;
+  },
+
+  deleteProveedor(id: number): boolean {
+    return db.prepare('DELETE FROM proveedores WHERE id = ?').run(id).changes > 0;
+  },
+
+  listTransportistas(): TransportistaErp[] {
+    const rows = db.prepare('SELECT * FROM transportistas ORDER BY id DESC').all() as Record<
+      string,
+      unknown
+    >[];
+    return rows.map((r) => ({
+      id: Number(r.id),
+      ruc: String(r.ruc),
+      razonSocial: String(r.razon_social),
+      registroMtc: String(r.registro_mtc || ''),
+      telefono: String(r.telefono || ''),
+      createdAt: String(r.created_at),
+    }));
+  },
+
+  upsertTransportista(input: {
+    ruc: string;
+    razonSocial: string;
+    registroMtc?: string;
+    telefono?: string;
+  }): TransportistaErp {
+    const ruc = input.ruc.trim();
+    const razonSocial = input.razonSocial.trim();
+    if (!/^(10|20)\d{9}$/.test(ruc) || !razonSocial) {
+      throw new Error('RUC de 11 dígitos y Razón Social son obligatorios.');
+    }
+    db.prepare(
+      `INSERT INTO transportistas (ruc, razon_social, registro_mtc, telefono)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(ruc) DO UPDATE SET
+         razon_social = excluded.razon_social,
+         registro_mtc = excluded.registro_mtc,
+         telefono = excluded.telefono`
+    ).run(ruc, razonSocial, (input.registroMtc || '').trim(), (input.telefono || '').trim());
+    return this.listTransportistas().find((t) => t.ruc === ruc)!;
+  },
+
+  deleteTransportista(id: number): boolean {
+    return db.prepare('DELETE FROM transportistas WHERE id = ?').run(id).changes > 0;
+  },
+
+  listConductores(): ConductorErp[] {
+    const rows = db.prepare('SELECT * FROM conductores ORDER BY id DESC').all() as Record<
+      string,
+      unknown
+    >[];
+    return rows.map((r) => ({
+      id: Number(r.id),
+      tipoDoc: String(r.tipo_doc || '1'),
+      nroDoc: String(r.nro_doc),
+      nombre: String(r.nombre),
+      licencia: String(r.licencia),
+      placa: String(r.placa || ''),
+    }));
+  },
+
+  upsertConductor(input: {
+    nroDoc: string;
+    nombre: string;
+    licencia: string;
+    placa?: string;
+  }): ConductorErp {
+    const nroDoc = input.nroDoc.trim();
+    const nombre = input.nombre.trim();
+    const licencia = input.licencia.trim();
+    if (!nroDoc || !nombre || !licencia) {
+      throw new Error('Documento, nombre y licencia del conductor son obligatorios.');
+    }
+    db.prepare(
+      `INSERT INTO conductores (tipo_doc, nro_doc, nombre, licencia, placa)
+       VALUES ('1', ?, ?, ?, ?)
+       ON CONFLICT(nro_doc) DO UPDATE SET
+         nombre = excluded.nombre,
+         licencia = excluded.licencia,
+         placa = excluded.placa`
+    ).run(nroDoc, nombre, licencia, (input.placa || '').trim().toUpperCase());
+    return this.listConductores().find((c) => c.nroDoc === nroDoc)!;
+  },
+
+  deleteConductor(id: number): boolean {
+    return db.prepare('DELETE FROM conductores WHERE id = ?').run(id).changes > 0;
+  },
+
+  createLocal(input: {
+    nombre: string;
+    tipo: 'ALMACEN' | 'TIENDA';
+    direccion: string;
+    telefono?: string;
+    numeroSerie?: number;
+  }): StoreLocal {
+    const nombre = input.nombre.trim();
+    const direccion = input.direccion.trim();
+    if (!nombre || !direccion) throw new Error('Nombre y dirección del local son obligatorios.');
+    const res = db
+      .prepare(
+        `INSERT INTO locales (nombre, tipo, direccion, telefono, numero_serie, estado)
+         VALUES (?, ?, ?, ?, ?, 1)`
+      )
+      .run(nombre, input.tipo, direccion, (input.telefono || '').trim(), input.numeroSerie || 1);
+    return this.getLocalById(Number(res.lastInsertRowid))!;
+  },
+
+  deleteLocal(id: number): boolean {
+    if (id <= 2) throw new Error('Los locales principales base no se pueden eliminar.');
+    return db.prepare('UPDATE locales SET estado = 0 WHERE id = ?').run(id).changes > 0;
+  },
+
+  listCompras(): CompraErp[] {
+    const rows = db.prepare('SELECT * FROM compras ORDER BY id DESC').all() as Record<
+      string,
+      unknown
+    >[];
+    const locales = this.listLocales();
+    const localMap = new Map(locales.map((l) => [l.id, l.nombre]));
+    return rows.map((r) => {
+      const compraId = Number(r.id);
+      const detRows = db
+        .prepare('SELECT * FROM compra_detalle WHERE compra_id = ? ORDER BY id ASC')
+        .all(compraId) as Record<string, unknown>[];
+      const items: CompraDetalleItem[] = detRows.map((d) => ({
+        id: Number(d.id),
+        productId: Number(d.product_id),
+        productName: String(d.product_name),
+        sku: String(d.sku),
+        cantidad: Number(d.cantidad),
+        precioConIgv: Number(d.precio_con_igv),
+        precioSinIgv: Number(d.precio_sin_igv),
+        igv: Number(d.igv),
+        total: Number(d.total),
+      }));
+      return {
+        id: compraId,
+        tipoDocumento: String(r.tipo_documento),
+        serie: String(r.serie || ''),
+        numero: String(r.numero || ''),
+        fechaEmision: String(r.fecha_emision),
+        proveedorId: r.proveedor_id != null ? Number(r.proveedor_id) : null,
+        proveedorNombre: String(r.proveedor_nombre),
+        proveedorDoc: String(r.proveedor_doc || ''),
+        localId: Number(r.local_id || 1),
+        localNombre: localMap.get(Number(r.local_id || 1)) || 'Almacén Central',
+        moneda: String(r.moneda || 'PEN'),
+        totalGravadas: Number(r.total_gravadas),
+        igv: Number(r.igv),
+        total: Number(r.total),
+        observaciones: String(r.observaciones || ''),
+        items,
+        createdAt: String(r.created_at),
+      };
+    });
+  },
+
+  createCompra(input: {
+    tipoDocumento: string;
+    serie: string;
+    numero: string;
+    fechaEmision: string;
+    proveedorId: number | null;
+    localId: number;
+    observaciones?: string;
+    items: Array<{ productId: number; cantidad: number; precioConIgv: number }>;
+  }): CompraErp {
+    const tx = db.transaction(() => {
+      if (!input.items || input.items.length === 0) {
+        throw new Error('Agrega al menos un producto a la compra.');
+      }
+      const prov = input.proveedorId
+        ? this.listProveedores().find((p) => p.id === input.proveedorId)
+        : null;
+      const provNombre = prov?.razonSocial || 'PROVEEDOR GENERAL / STOCK INICIAL';
+      const provDoc = prov?.ruc || '';
+
+      let total = 0;
+      const detList: Array<{
+        productId: number;
+        productName: string;
+        sku: string;
+        cantidad: number;
+        precioConIgv: number;
+        precioSinIgv: number;
+        igv: number;
+        total: number;
+      }> = [];
+
+      for (const it of input.items) {
+        const prod = this.getProductById(it.productId);
+        if (!prod) throw new Error(`Producto #${it.productId} no existe.`);
+        const qty = Math.max(1, Number(it.cantidad));
+        const pCon = Math.max(0.01, Number(it.precioConIgv));
+        const itemTotal = Number((qty * pCon).toFixed(2));
+        const pSin = Number((pCon / 1.18).toFixed(4));
+        const itemVal = Number((itemTotal / 1.18).toFixed(2));
+        const itemIgv = Number((itemTotal - itemVal).toFixed(2));
+        total += itemTotal;
+        detList.push({
+          productId: prod.id,
+          productName: prod.name,
+          sku: prod.sku,
+          cantidad: qty,
+          precioConIgv: pCon,
+          precioSinIgv: pSin,
+          igv: itemIgv,
+          total: itemTotal,
+        });
+      }
+
+      total = Number(total.toFixed(2));
+      const totalGravadas = Number((total / 1.18).toFixed(2));
+      const igvTotal = Number((total - totalGravadas).toFixed(2));
+
+      const res = db
+        .prepare(
+          `INSERT INTO compras (tipo_documento, serie, numero, fecha_emision, proveedor_id, proveedor_nombre, proveedor_doc, local_id, moneda, total_gravadas, igv, total, observaciones)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PEN', ?, ?, ?, ?)`
+        )
+        .run(
+          input.tipoDocumento,
+          input.serie.trim().toUpperCase(),
+          input.numero.trim(),
+          input.fechaEmision || new Date().toISOString().slice(0, 10),
+          prov?.id ?? null,
+          provNombre,
+          provDoc,
+          input.localId || 1,
+          totalGravadas,
+          igvTotal,
+          total,
+          (input.observaciones || '').trim()
+        );
+
+      const compraId = Number(res.lastInsertRowid);
+      const insDet = db.prepare(
+        `INSERT INTO compra_detalle (compra_id, product_id, product_name, sku, cantidad, precio_con_igv, precio_sin_igv, igv, total)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      const incStock = db.prepare('UPDATE products SET stock = stock + ? WHERE id = ?');
+      const insKardex = db.prepare(
+        `INSERT INTO kardex_movimientos (product_id, local_id, tipo_movimiento, origen, documento_ref, detalle, cantidad, costo_unitario, saldo_posterior)
+         VALUES (?, ?, 'ENTRADA', 'COMPRA', ?, ?, ?, ?, ?)`
+      );
+
+      const docRef = `${input.tipoDocumento} ${input.serie}-${input.numero}`.trim();
+      for (const d of detList) {
+        insDet.run(
+          compraId,
+          d.productId,
+          d.productName,
+          d.sku,
+          d.cantidad,
+          d.precioConIgv,
+          d.precioSinIgv,
+          d.igv,
+          d.total
+        );
+        incStock.run(d.cantidad, d.productId);
+        const stRow = db.prepare('SELECT stock FROM products WHERE id = ?').get(d.productId) as
+          | { stock: number }
+          | undefined;
+        insKardex.run(
+          d.productId,
+          input.localId || 1,
+          docRef,
+          `Compra a ${provNombre}`,
+          d.cantidad,
+          d.precioConIgv,
+          Number(stRow?.stock || 0)
+        );
+      }
+
+      return compraId;
+    });
+
+    const id = tx();
+    return this.listCompras().find((c) => c.id === id)!;
+  },
+
+  listKardex(productId?: number): KardexMovimiento[] {
+    const sql = productId
+      ? `SELECT k.*, p.sku, p.name as product_name, COALESCE(l.nombre, 'Almacén Central') as local_nombre
+         FROM kardex_movimientos k
+         JOIN products p ON p.id = k.product_id
+         LEFT JOIN locales l ON l.id = k.local_id
+         WHERE k.product_id = ?
+         ORDER BY k.id DESC LIMIT 200`
+      : `SELECT k.*, p.sku, p.name as product_name, COALESCE(l.nombre, 'Almacén Central') as local_nombre
+         FROM kardex_movimientos k
+         JOIN products p ON p.id = k.product_id
+         LEFT JOIN locales l ON l.id = k.local_id
+         ORDER BY k.id DESC LIMIT 200`;
+    const rows = (productId ? db.prepare(sql).all(productId) : db.prepare(sql).all()) as Record<
+      string,
+      unknown
+    >[];
+    return rows.map((r) => ({
+      id: Number(r.id),
+      productId: Number(r.product_id),
+      sku: String(r.sku),
+      productName: String(r.product_name),
+      localId: Number(r.local_id || 1),
+      localNombre: String(r.local_nombre),
+      fecha: String(r.fecha),
+      tipoMovimiento: String(r.tipo_movimiento) as 'ENTRADA' | 'SALIDA',
+      origen: String(r.origen) as KardexMovimiento['origen'],
+      documentoRef: String(r.documento_ref),
+      detalle: String(r.detalle || ''),
+      cantidad: Number(r.cantidad),
+      costoUnitario: Number(r.costo_unitario),
+      saldoPosterior: Number(r.saldo_posterior),
+    }));
+  },
+
+  listPagosRecibidos(): PagoRecibido[] {
+    const rows = db.prepare('SELECT * FROM pagos_recibidos ORDER BY id DESC LIMIT 200').all() as Record<
+      string,
+      unknown
+    >[];
+    return rows.map((r) => ({
+      id: Number(r.id),
+      orderId: r.order_id != null ? Number(r.order_id) : null,
+      comprobanteRef: String(r.comprobante_ref || ''),
+      fechaPago: String(r.fecha_pago),
+      clienteNombre: String(r.cliente_nombre),
+      clienteDoc: String(r.cliente_doc || ''),
+      monto: Number(r.monto),
+      moneda: String(r.moneda || 'PEN'),
+      tipo: String(r.tipo || 'CONTADO') as PagoRecibido['tipo'],
+      metodoPago: String(r.metodo_pago || 'Efectivo'),
+      comprobantePago: String(r.comprobante_pago || ''),
+      observacion: String(r.observacion || ''),
+      creditoId: r.credito_id != null ? Number(r.credito_id) : null,
+      cuotaId: r.cuota_id != null ? Number(r.cuota_id) : null,
+      estado: String(r.estado || 'registrado') as 'registrado' | 'anulado',
+    }));
+  },
+
+  createPagoRecibido(input: {
+    orderId: number;
+    monto: number;
+    metodoPago: string;
+    comprobantePago?: string;
+    observacion?: string;
+  }): PagoRecibido {
+    const tx = db.transaction(() => {
+      const order = this.getOrderById(input.orderId);
+      if (!order) throw new Error('Venta o pedido no encontrado.');
+      const monto = Number(input.monto);
+      if (!Number.isFinite(monto) || monto <= 0) throw new Error('Ingresa un monto válido.');
+
+      const newPaid = Number((order.paidUpfront + monto).toFixed(2));
+      const newBalance = Number(Math.max(0, order.total - newPaid).toFixed(2));
+      db.prepare(
+        `UPDATE orders SET paid_upfront = ?, balance_due = ?, pago_verificado = ?, updated_at = datetime('now') WHERE id = ?`
+      ).run(newPaid, newBalance, newBalance <= 0.01 ? 1 : order.pagoVerificado ? 1 : 0, order.id);
+
+      const res = db
+        .prepare(
+          `INSERT INTO pagos_recibidos (order_id, comprobante_ref, cliente_nombre, cliente_doc, monto, moneda, tipo, metodo_pago, comprobante_pago, observacion)
+           VALUES (?, ?, ?, ?, ?, 'PEN', 'CONTADO', ?, ?, ?)`
+        )
+        .run(
+          order.id,
+          `${order.serie}-${padCorrelativo(order.correlativo)}`,
+          order.businessName || order.customerName,
+          order.docNumber,
+          monto,
+          input.metodoPago || 'Efectivo',
+          (input.comprobantePago || '').trim(),
+          (input.observacion || '').trim() || `Cobro registrado para ${order.trackingCode}`
+        );
+      return Number(res.lastInsertRowid);
+    });
+    const id = tx();
+    return this.listPagosRecibidos().find((p) => p.id === id)!;
+  },
+
+  listCreditos(): CreditoErp[] {
+    const rows = db.prepare('SELECT * FROM creditos ORDER BY id DESC').all() as Record<
+      string,
+      unknown
+    >[];
+    return rows.map((r) => {
+      const creditoId = Number(r.id);
+      const qRows = db
+        .prepare('SELECT * FROM cuota_credito WHERE credito_id = ? ORDER BY numero ASC')
+        .all(creditoId) as Record<string, unknown>[];
+      const cuotas: CuotaCreditoErp[] = qRows.map((q) => ({
+        id: Number(q.id),
+        creditoId,
+        numero: Number(q.numero),
+        fechaVencimiento: String(q.fecha_vencimiento),
+        monto: Number(q.monto),
+        saldoRestante: Number(q.saldo_restante),
+        estado: String(q.estado) as CuotaCreditoErp['estado'],
+      }));
+      return {
+        id: creditoId,
+        orderId: Number(r.order_id),
+        comprobanteRef: String(r.comprobante_ref),
+        clienteNombre: String(r.cliente_nombre),
+        clienteDoc: String(r.cliente_doc || ''),
+        fechaCredito: String(r.fecha_credito),
+        montoTotal: Number(r.monto_total),
+        cuotaInicial: Number(r.cuota_inicial),
+        saldoPendiente: Number(r.saldo_pendiente),
+        moneda: String(r.moneda || 'PEN'),
+        frecuencia: String(r.frecuencia) as CreditoErp['frecuencia'],
+        numCuotas: Number(r.num_cuotas),
+        estado: String(r.estado) as CreditoErp['estado'],
+        cuotas,
+      };
+    });
+  },
+
+  createCredito(input: {
+    orderId: number;
+    cuotaInicial: number;
+    numCuotas: number;
+    frecuencia: 'semanal' | 'quincenal' | 'mensual';
+  }): CreditoErp {
+    const tx = db.transaction(() => {
+      const order = this.getOrderById(input.orderId);
+      if (!order) throw new Error('Pedido o comprobante no encontrado.');
+      const cuotaInicial = Math.max(0, Number(input.cuotaInicial || 0));
+      if (cuotaInicial >= order.total) {
+        throw new Error('La cuota inicial debe ser menor al total del comprobante.');
+      }
+      const numCuotas = Math.max(1, Math.min(36, Math.floor(input.numCuotas || 1)));
+      const saldoPendiente = Number((order.total - cuotaInicial).toFixed(2));
+      const now = new Date();
+      const compRef = `${order.serie}-${padCorrelativo(order.correlativo)}`;
+
+      const credRes = db
+        .prepare(
+          `INSERT INTO creditos (order_id, comprobante_ref, cliente_nombre, cliente_doc, fecha_credito, monto_total, cuota_inicial, saldo_pendiente, moneda, frecuencia, num_cuotas, estado)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PEN', ?, ?, 'activo')`
+        )
+        .run(
+          order.id,
+          compRef,
+          order.businessName || order.customerName,
+          order.docNumber,
+          now.toISOString().slice(0, 10),
+          order.total,
+          cuotaInicial,
+          saldoPendiente,
+          input.frecuencia,
+          numCuotas
+        );
+      const credId = Number(credRes.lastInsertRowid);
+      const baseCuota = Number((saldoPendiente / numCuotas).toFixed(2));
+      const insCuota = db.prepare(
+        `INSERT INTO cuota_credito (credito_id, numero, fecha_vencimiento, monto, saldo_restante, estado)
+         VALUES (?, ?, ?, ?, ?, 'pendiente')`
+      );
+      for (let i = 1; i <= numCuotas; i++) {
+        const d = new Date(now);
+        if (input.frecuencia === 'semanal') d.setDate(d.getDate() + 7 * i);
+        else if (input.frecuencia === 'quincenal') d.setDate(d.getDate() + 15 * i);
+        else d.setMonth(d.getMonth() + i);
+        const monto =
+          i === numCuotas
+            ? Number((saldoPendiente - baseCuota * (numCuotas - 1)).toFixed(2))
+            : baseCuota;
+        insCuota.run(credId, i, d.toISOString().slice(0, 10), monto, monto);
+      }
+
+      if (cuotaInicial > 0) {
+        db.prepare(
+          `INSERT INTO pagos_recibidos (order_id, comprobante_ref, cliente_nombre, cliente_doc, monto, moneda, tipo, metodo_pago, comprobante_pago, observacion, credito_id)
+           VALUES (?, ?, ?, ?, ?, 'PEN', 'CREDITO_INICIAL', 'Efectivo', ?, 'Cuota inicial de crédito', ?)`
+        ).run(
+          order.id,
+          compRef,
+          order.businessName || order.customerName,
+          order.docNumber,
+          cuotaInicial,
+          compRef,
+          credId
+        );
+      }
+      return credId;
+    });
+    const id = tx();
+    return this.listCreditos().find((c) => c.id === id)!;
+  },
+
+  payCuotaCredito(
+    creditoId: number,
+    cuotaId: number,
+    montoPago: number,
+    metodoPago: string
+  ): CreditoErp {
+    const tx = db.transaction(() => {
+      const cred = db.prepare('SELECT * FROM creditos WHERE id = ?').get(creditoId) as
+        | Record<string, unknown>
+        | undefined;
+      if (!cred) throw new Error('Crédito no encontrado.');
+      const cuota = db
+        .prepare('SELECT * FROM cuota_credito WHERE id = ? AND credito_id = ?')
+        .get(cuotaId, creditoId) as Record<string, unknown> | undefined;
+      if (!cuota) throw new Error('Cuota no encontrada.');
+      const saldoCuota = Number(cuota.saldo_restante);
+      const pago = Math.min(saldoCuota, Math.max(0.01, Number(montoPago)));
+      const nuevoSaldoCuota = Number((saldoCuota - pago).toFixed(2));
+      const estadoCuota = nuevoSaldoCuota <= 0.01 ? 'pagada' : 'amortizada';
+
+      db.prepare('UPDATE cuota_credito SET saldo_restante = ?, estado = ? WHERE id = ?').run(
+        nuevoSaldoCuota <= 0.01 ? 0 : nuevoSaldoCuota,
+        estadoCuota,
+        cuotaId
+      );
+
+      const sumRow = db
+        .prepare(
+          "SELECT COALESCE(SUM(saldo_restante), 0) as s FROM cuota_credito WHERE credito_id = ? AND estado != 'anulada'"
+        )
+        .get(creditoId) as { s: number };
+      const nuevoSaldoCred = Number(sumRow.s.toFixed(2));
+      const estadoCred = nuevoSaldoCred <= 0.01 ? 'pagado' : 'activo';
+      db.prepare('UPDATE creditos SET saldo_pendiente = ?, estado = ? WHERE id = ?').run(
+        nuevoSaldoCred <= 0.01 ? 0 : nuevoSaldoCred,
+        estadoCred,
+        creditoId
+      );
+
+      db.prepare(
+        `INSERT INTO pagos_recibidos (order_id, comprobante_ref, cliente_nombre, cliente_doc, monto, moneda, tipo, metodo_pago, comprobante_pago, observacion, credito_id, cuota_id)
+         VALUES (?, ?, ?, ?, ?, 'PEN', 'CUOTA_CREDITO', ?, ?, ?, ?, ?)`
+      ).run(
+        Number(cred.order_id),
+        String(cred.comprobante_ref),
+        String(cred.cliente_nombre),
+        String(cred.cliente_doc || ''),
+        pago,
+        metodoPago || 'Efectivo',
+        `Cuota #${cuota.numero}`,
+        `Pago de cuota #${cuota.numero} - ${cred.comprobante_ref}`,
+        creditoId,
+        cuotaId
+      );
+    });
+    tx();
+    return this.listCreditos().find((c) => c.id === creditoId)!;
+  },
+
+  listTraslados(): TrasladoErp[] {
+    const rows = db.prepare('SELECT * FROM traslados ORDER BY id DESC').all() as Record<
+      string,
+      unknown
+    >[];
+    const locales = this.listLocales();
+    const localMap = new Map(locales.map((l) => [l.id, l.nombre]));
+    return rows.map((r) => {
+      const id = Number(r.id);
+      const items = (
+        db
+          .prepare('SELECT * FROM traslado_detalle WHERE traslado_id = ? ORDER BY id ASC')
+          .all(id) as Record<string, unknown>[]
+      ).map((d) => ({
+        id: Number(d.id),
+        productId: Number(d.product_id),
+        productName: String(d.product_name),
+        sku: String(d.sku),
+        cantidad: Number(d.cantidad),
+      }));
+      return {
+        id,
+        fecha: String(r.fecha),
+        origenLocalId: Number(r.origen_local_id),
+        origenNombre: localMap.get(Number(r.origen_local_id)) || `Local #${r.origen_local_id}`,
+        destinoLocalId: Number(r.destino_local_id),
+        destinoNombre: localMap.get(Number(r.destino_local_id)) || `Local #${r.destino_local_id}`,
+        usuarioNombre: String(r.usuario_nombre || 'Administrador'),
+        observaciones: String(r.observaciones || ''),
+        estado: String(r.estado || 'ACTIVO') as 'ACTIVO' | 'ANULADO',
+        items,
+        createdAt: String(r.created_at),
+      };
+    });
+  },
+
+  createTraslado(input: {
+    fecha: string;
+    origenLocalId: number;
+    destinoLocalId: number;
+    observaciones?: string;
+    items: Array<{ productId: number; cantidad: number }>;
+  }): TrasladoErp {
+    const tx = db.transaction(() => {
+      if (input.origenLocalId === input.destinoLocalId) {
+        throw new Error('El local de origen y destino deben ser diferentes.');
+      }
+      if (!input.items || input.items.length === 0) {
+        throw new Error('Agrega al menos un producto para trasladar.');
+      }
+      const res = db
+        .prepare(
+          `INSERT INTO traslados (fecha, origen_local_id, destino_local_id, usuario_nombre, observaciones, estado)
+           VALUES (?, ?, ?, 'Administrador', ?, 'ACTIVO')`
+        )
+        .run(
+          input.fecha || new Date().toISOString().slice(0, 10),
+          input.origenLocalId,
+          input.destinoLocalId,
+          (input.observaciones || '').trim()
+        );
+      const trId = Number(res.lastInsertRowid);
+      const trCode = `TR-${String(trId).padStart(6, '0')}`;
+      const insDet = db.prepare(
+        'INSERT INTO traslado_detalle (traslado_id, product_id, product_name, sku, cantidad) VALUES (?, ?, ?, ?, ?)'
+      );
+      const insKardex = db.prepare(
+        `INSERT INTO kardex_movimientos (product_id, local_id, tipo_movimiento, origen, documento_ref, detalle, cantidad, costo_unitario, saldo_posterior)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+
+      for (const it of input.items) {
+        const prod = this.getProductById(it.productId);
+        if (!prod) throw new Error(`Producto #${it.productId} no encontrado.`);
+        const qty = Math.max(1, Number(it.cantidad));
+        insDet.run(trId, prod.id, prod.name, prod.sku, qty);
+        insKardex.run(
+          prod.id,
+          input.origenLocalId,
+          'SALIDA',
+          'TRASLADO_SALIDA',
+          trCode,
+          `Traslado hacia local #${input.destinoLocalId}`,
+          qty,
+          prod.price,
+          prod.stock
+        );
+        insKardex.run(
+          prod.id,
+          input.destinoLocalId,
+          'ENTRADA',
+          'TRASLADO_INGRESO',
+          trCode,
+          `Ingreso desde local #${input.origenLocalId}`,
+          qty,
+          prod.price,
+          prod.stock
+        );
+      }
+      return trId;
+    });
+    const id = tx();
+    return this.listTraslados().find((t) => t.id === id)!;
+  },
+
+  anularTraslado(id: number): TrasladoErp | null {
+    db.prepare("UPDATE traslados SET estado = 'ANULADO' WHERE id = ?").run(id);
+    return this.listTraslados().find((t) => t.id === id) || null;
+  },
+
+  listUsuariosErp(): UsuarioErp[] {
+    const rows = db.prepare('SELECT * FROM usuarios_erp ORDER BY id ASC').all() as Record<
+      string,
+      unknown
+    >[];
+    const locales = this.listLocales();
+    const localMap = new Map(locales.map((l) => [l.id, l.nombre]));
+    return rows.map((r) => ({
+      id: Number(r.id),
+      nombre: String(r.nombre),
+      usuario: String(r.usuario),
+      email: String(r.email || ''),
+      rol: String(r.rol) as 'admin' | 'vendedor',
+      localId: Number(r.local_id || 1),
+      localNombre: localMap.get(Number(r.local_id || 1)) || 'Local Principal',
+      activo: Boolean(r.activo),
+      createdAt: String(r.created_at),
+    }));
+  },
+
+  createUsuarioErp(input: {
+    nombre: string;
+    usuario: string;
+    email?: string;
+    rol: 'admin' | 'vendedor';
+    localId: number;
+  }): UsuarioErp {
+    const nombre = input.nombre.trim();
+    const usuario = input.usuario.trim().toLowerCase();
+    if (!nombre || !usuario) throw new Error('Nombre y usuario son obligatorios.');
+    const res = db
+      .prepare(
+        `INSERT INTO usuarios_erp (nombre, usuario, email, rol, local_id, activo)
+         VALUES (?, ?, ?, ?, ?, 1)`
+      )
+      .run(nombre, usuario, (input.email || '').trim(), input.rol, input.localId || 1);
+    const id = Number(res.lastInsertRowid);
+    return this.listUsuariosErp().find((u) => u.id === id)!;
+  },
+
+  toggleUsuarioErp(id: number, activo: boolean): UsuarioErp | null {
+    db.prepare('UPDATE usuarios_erp SET activo = ? WHERE id = ?').run(activo ? 1 : 0, id);
+    return this.listUsuariosErp().find((u) => u.id === id) || null;
   },
 };

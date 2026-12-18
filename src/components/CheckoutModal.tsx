@@ -5,7 +5,9 @@ import {
   CheckCircle2,
   CreditCard,
   FileText,
+  Loader2,
   Lock,
+  Search,
   Smartphone,
   Split,
   Store,
@@ -16,6 +18,7 @@ import {
   formatPEN,
   type CartItem,
   type DeliveryType,
+  type DocumentoLookupResult,
   type Order,
   type PaymentMethod,
   type PaymentMode,
@@ -84,7 +87,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [pickupLocalId, setPickupLocalId] = useState<number | null>(null);
   const [shippingAddress, setShippingAddress] = useState('');
   const [shippingDistrict, setShippingDistrict] = useState('Miraflores, Lima');
+  const [shippingUbigeo, setShippingUbigeo] = useState('');
   const [shippingReference, setShippingReference] = useState('');
+  const [docLookupLoading, setDocLookupLoading] = useState(false);
+  const [docLookupMsg, setDocLookupMsg] = useState('');
+  const [lastLookedUpKey, setLastLookedUpKey] = useState('');
 
   useEffect(() => {
     fetch('/api/locales')
@@ -130,12 +137,84 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [error, setError] = useState('');
 
   useEffect(() => {
+    setSelectedMethod(initialPaymentMethod);
+  }, [initialPaymentMethod]);
+
+  useEffect(() => {
     setUpfrontInput(Math.max(10, Math.round(total * 0.3)).toFixed(2));
   }, [total]);
+
+  const consultarDocumento = async (targetDocType: SunatDocType, rawDoc: string) => {
+    const clean = rawDoc.replace(/[^0-9A-Za-z]/g, '').trim();
+    if (!clean) return;
+    setDocLookupLoading(true);
+    setDocLookupMsg('Consultando RENIEC / SUNAT...');
+    setLastLookedUpKey(`${targetDocType}:${clean}`);
+    try {
+      const res = await fetch('/api/consulta-documento', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tipodoc: targetDocType, nrodoc: clean }),
+      });
+      const data = (await res.json()) as DocumentoLookupResult;
+      if (res.ok && data.found) {
+        if (targetDocType === '6') {
+          setBusinessName(data.razonSocial || data.nombreCompleto);
+          if (!customerName.trim()) {
+            setCustomerName(data.razonSocial || data.nombreCompleto);
+          }
+        } else {
+          setCustomerName(data.nombreCompleto || data.razonSocial);
+        }
+        if (data.direccion) {
+          setShippingAddress(data.direccion);
+        }
+        if (data.ubigeo) {
+          setShippingUbigeo(data.ubigeo);
+        }
+        if (data.distrito || data.provincia) {
+          setShippingDistrict(
+            [data.distrito, data.provincia].filter(Boolean).join(', ')
+          );
+        }
+        const statusMeta = [data.estado, data.condicion].filter(Boolean).join(' · ');
+        const ubigeoMeta = data.ubigeo ? `Ubigeo ${data.ubigeo}` : '';
+        const extra = [statusMeta, ubigeoMeta].filter(Boolean).join(' · ');
+        setDocLookupMsg(
+          `✓ ${data.nombreCompleto || data.razonSocial}${extra ? ` (${extra})` : ''}`
+        );
+      } else {
+        setDocLookupMsg(
+          'No se encontraron datos automáticos en el padrón; puedes completarlos manualmente.'
+        );
+      }
+    } catch {
+      setDocLookupMsg('No se pudo conectar al padrón en este momento; completa manualmente.');
+    } finally {
+      setDocLookupLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    const clean = docNumber.replace(/[^0-9A-Za-z]/g, '').trim();
+    const key = `${docType}:${clean}`;
+    if (key === lastLookedUpKey) return;
+    const ready =
+      (docType === '1' && /^\d{8}$/.test(clean)) ||
+      (docType === '6' && /^(10|20)\d{9}$/.test(clean));
+    if (!ready) return;
+    const timer = setTimeout(() => {
+      consultarDocumento(docType, clean);
+    }, 280);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [docNumber, docType]);
 
   const handleReceiptSwitch = (next: SunatReceiptType) => {
     setReceiptType(next);
     setDocType(next === '01' ? '6' : '1');
+    setDocLookupMsg('');
+    setLastLookedUpKey('');
     setError('');
   };
 
@@ -279,6 +358,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           pickupLocalId: deliveryType === 'LOCAL' ? pickupLocalId : null,
           shippingAddress: deliveryType === 'DELIVERY' ? shippingAddress : 'Recojo en tienda',
           shippingDistrict: deliveryType === 'DELIVERY' ? shippingDistrict : 'Recojo en local',
+          shippingUbigeo,
           shippingReference,
           paymentMethod: selectedMethod,
           paymentDetails,
@@ -407,16 +487,45 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   <label className="block text-xs font-medium text-slate-700 mb-1">
                     {receiptType === '01' ? 'Número de RUC (11 dígitos)' : 'Número de documento'}
                   </label>
-                  <input
-                    type="text"
-                    required
-                    inputMode="numeric"
-                    maxLength={receiptType === '01' ? 11 : docType === '1' ? 8 : 12}
-                    value={docNumber}
-                    onChange={(e) => setDocNumber(e.target.value.replace(/[^0-9A-Za-z]/g, ''))}
-                    placeholder={receiptType === '01' ? '20604519821' : '46821904'}
-                    className="w-full px-3.5 py-2.5 text-sm font-mono bg-[#FAF9F7] border border-slate-200 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
-                  />
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      required
+                      inputMode="numeric"
+                      maxLength={receiptType === '01' ? 11 : docType === '1' ? 8 : 12}
+                      value={docNumber}
+                      onChange={(e) => setDocNumber(e.target.value.replace(/[^0-9A-Za-z]/g, ''))}
+                      placeholder={receiptType === '01' ? '20604519821' : '40986913'}
+                      className="flex-1 min-w-0 px-3.5 py-2.5 text-sm font-mono bg-[#FAF9F7] border border-slate-200 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
+                    />
+                    <button
+                      type="button"
+                      disabled={docLookupLoading || docNumber.trim().length < 8}
+                      onClick={() => consultarDocumento(docType, docNumber)}
+                      title="Consultar nombres, dirección y ubigeo"
+                      className="px-3 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 disabled:opacity-45 inline-flex items-center gap-1.5 text-xs font-medium shrink-0"
+                    >
+                      {docLookupLoading ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#1D4ED8]" />
+                      ) : (
+                        <Search className="w-3.5 h-3.5 text-[#1D4ED8]" />
+                      )}
+                      <span className="hidden sm:inline">Buscar</span>
+                    </button>
+                  </div>
+                  {docLookupMsg && (
+                    <p
+                      className={`mt-1 text-[11px] leading-snug ${
+                        docLookupMsg.startsWith('✓')
+                          ? 'text-emerald-700 font-medium'
+                          : docLookupLoading
+                            ? 'text-[#1D4ED8]'
+                            : 'text-slate-500'
+                      }`}
+                    >
+                      {docLookupMsg}
+                    </p>
+                  )}
                 </div>
 
                 {receiptType === '01' && (
@@ -553,6 +662,20 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     </div>
                     <div>
                       <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Ubigeo (6 dígitos SUNAT)
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={6}
+                        inputMode="numeric"
+                        value={shippingUbigeo}
+                        onChange={(e) => setShippingUbigeo(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        placeholder="Ej. 150122"
+                        className="w-full px-3.5 py-2.5 text-sm font-mono bg-[#FAF9F7] border border-slate-200 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
                         Referencia (opcional)
                       </label>
                       <input
@@ -591,25 +714,33 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 2. Método de pago
               </h3>
 
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 mb-5">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 mb-5" role="radiogroup" aria-label="Método de pago">
                 {methodOptions.map((opt) => {
                   const active = selectedMethod === opt.id;
+                  const isCash = opt.id === 'contra_entrega';
                   return (
                     <button
                       key={opt.id}
                       type="button"
+                      role="radio"
+                      aria-checked={active}
                       onClick={() => {
                         setSelectedMethod(opt.id);
                         setError('');
                       }}
                       className={`p-3 rounded-xl border text-left transition-all ${
+                        isCash ? 'col-span-2 sm:col-span-1 ' : ''
+                      }${
                         active
-                          ? 'border-[#1D4ED8] bg-[#1D4ED8]/5 ring-1 ring-[#1D4ED8]'
+                          ? isCash
+                            ? 'border-emerald-700 bg-emerald-50/70 ring-1 ring-emerald-700'
+                            : 'border-[#1D4ED8] bg-[#1D4ED8]/5 ring-1 ring-[#1D4ED8]'
                           : 'border-slate-200 bg-white hover:border-slate-300'
                       }`}
                     >
-                      <span className={`block font-display text-sm font-bold ${opt.textClass}`}>
-                        {opt.label}
+                      <span className={`flex items-center gap-1 font-display text-sm font-bold ${opt.textClass}`}>
+                        {isCash && <Banknote className="w-3.5 h-3.5 shrink-0" />}
+                        <span>{opt.label}</span>
                       </span>
                       <span className="block text-[11px] text-slate-500 mt-0.5 truncate">
                         {opt.sublabel}

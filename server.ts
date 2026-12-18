@@ -12,6 +12,7 @@ import { padCorrelativo } from './server/sunat';
 import {
   ORDER_STATUS_META,
   type DeliveryType,
+  type DocumentoLookupResult,
   type OrderStatus,
   type PaymentMethod,
   type SunatCompType,
@@ -255,6 +256,174 @@ async function startServer(): Promise<void> {
     res.json(storeDb.getEmisor());
   });
 
+  // Consulta RENIEC / SUNAT (equivalente a ApiFacturacion/consulta_api.php)
+  async function lookupDocumentoPeru(
+    tipodoc: SunatDocType,
+    nrodoc: string
+  ): Promise<DocumentoLookupResult> {
+    const clean = nrodoc.replace(/[^0-9A-Za-z]/g, '').trim();
+    const emptyResult: DocumentoLookupResult = {
+      found: false,
+      source: 'none',
+      tipodoc,
+      nrodoc: clean,
+      nombreCompleto: '',
+      nombres: '',
+      apellidoPaterno: '',
+      apellidoMaterno: '',
+      razonSocial: '',
+      direccion: '',
+      ubigeo: '',
+      departamento: '',
+      provincia: '',
+      distrito: '',
+    };
+
+    if (tipodoc === '1' && !/^\d{8}$/.test(clean)) return emptyResult;
+    if (tipodoc === '6' && !/^(10|20)\d{9}$/.test(clean)) return emptyResult;
+    if (tipodoc === '4' && clean.length < 8) return emptyResult;
+
+    // 1. Buscar primero en tabla local `clientes` (equivalente a BUSCAR_CLIENTE_COMPLETO)
+    const localCli = storeDb.findClienteByDoc(tipodoc, clean);
+    if (localCli && localCli.razonSocial) {
+      return {
+        ...emptyResult,
+        found: true,
+        source: 'local',
+        nombreCompleto: localCli.razonSocial,
+        razonSocial: localCli.razonSocial,
+        direccion: localCli.direccion || '',
+        ubigeo: localCli.ubigeo || '',
+      };
+    }
+
+    const endpointKind = tipodoc === '6' ? 'ruc' : tipodoc === '4' ? 'ce' : 'dni';
+
+    // 2. Si el administrador configuró token api.json.pe, consultar api.json.pe (como consulta_api.php)
+    const jsonPeToken = storeDb.getJsonPeToken();
+    if (jsonPeToken) {
+      try {
+        const resp = await fetch(`https://api.json.pe/api/${endpointKind}`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${jsonPeToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ [endpointKind]: clean }),
+          signal: AbortSignal.timeout(8000),
+        });
+        if (resp.ok) {
+          const json = (await resp.json()) as {
+            success?: boolean;
+            data?: Record<string, unknown>;
+          };
+          if (json?.success && json.data) {
+            const d = json.data;
+            const nombres = String(d.nombres || '').trim();
+            const apPat = String(d.apellido_paterno || d.apellido_paternno || '').trim();
+            const apMat = String(d.apellido_materno || d.apellido_maternno || '').trim();
+            const razonSocial = String(
+              d.nombre_o_razon_social ||
+                d.razon_social ||
+                [nombres, apPat, apMat].filter(Boolean).join(' ') ||
+                d.nombre_completo ||
+                ''
+            ).trim();
+            const ubigeoArr = Array.isArray(d.ubigeo) ? d.ubigeo : [];
+            const ubigeo = String(
+              d.ubigeo_sunat || d.ubigeo_reniec || ubigeoArr[2] || ''
+            ).trim();
+            const direccion = String(d.direccion || d.direccion_completa || '').trim();
+            if (razonSocial) {
+              return {
+                found: true,
+                source: 'json.pe',
+                tipodoc,
+                nrodoc: clean,
+                nombreCompleto: razonSocial,
+                nombres,
+                apellidoPaterno: apPat,
+                apellidoMaterno: apMat,
+                razonSocial,
+                direccion,
+                ubigeo,
+                departamento: String(d.departamento || '').trim(),
+                provincia: String(d.provincia || '').trim(),
+                distrito: String(d.distrito || '').trim(),
+                estado: d.estado ? String(d.estado) : undefined,
+                condicion: d.condicion ? String(d.condicion) : undefined,
+              };
+            }
+          }
+        }
+      } catch {
+        // Fallback a apis.net.pe
+      }
+    }
+
+    // 3. Fallback directo público apis.net.pe v1 (para DNI y RUC sin exponer secretos)
+    if (tipodoc === '1' || tipodoc === '6') {
+      try {
+        const resp = await fetch(
+          `https://api.apis.net.pe/v1/${endpointKind}?numero=${encodeURIComponent(clean)}`,
+          {
+            headers: { Accept: 'application/json' },
+            signal: AbortSignal.timeout(8000),
+          }
+        );
+        if (resp.ok) {
+          const d = (await resp.json()) as Record<string, unknown>;
+          const nombres = String(d.nombres || '').trim();
+          const apPat = String(d.apellidoPaterno || '').trim();
+          const apMat = String(d.apellidoMaterno || '').trim();
+          const razonSocial = String(
+            d.nombre || [nombres, apPat, apMat].filter(Boolean).join(' ') || ''
+          ).trim();
+          if (razonSocial) {
+            return {
+              found: true,
+              source: 'apis.net.pe',
+              tipodoc,
+              nrodoc: clean,
+              nombreCompleto: razonSocial,
+              nombres,
+              apellidoPaterno: apPat,
+              apellidoMaterno: apMat,
+              razonSocial,
+              direccion: String(d.direccion || '').trim(),
+              ubigeo: String(d.ubigeo || '').trim(),
+              departamento: String(d.departamento || '').trim(),
+              provincia: String(d.provincia || '').trim(),
+              distrito: String(d.distrito || '').trim(),
+              estado: d.estado ? String(d.estado) : undefined,
+              condicion: d.condicion ? String(d.condicion) : undefined,
+            };
+          }
+        }
+      } catch {
+        // Ignore network error and return not found
+      }
+    }
+
+    return emptyResult;
+  }
+
+  app.post('/api/consulta-documento', async (req, res) => {
+    const rawTipo = String(req.body?.tipodoc ?? req.body?.tipoDoc ?? '1');
+    const tipodoc = (['1', '6', '4'].includes(rawTipo) ? rawTipo : '1') as SunatDocType;
+    const nrodoc = String(req.body?.nrodoc ?? req.body?.numero ?? '');
+    const result = await lookupDocumentoPeru(tipodoc, nrodoc);
+    res.json(result);
+  });
+
+  app.get('/api/consulta-documento', async (req, res) => {
+    const rawTipo = String(req.query.tipodoc ?? req.query.tipoDoc ?? '1');
+    const tipodoc = (['1', '6', '4'].includes(rawTipo) ? rawTipo : '1') as SunatDocType;
+    const nrodoc = String(req.query.nrodoc ?? req.query.numero ?? '');
+    const result = await lookupDocumentoPeru(tipodoc, nrodoc);
+    res.json(result);
+  });
+
   app.get('/api/orders/recent-demo', (_req, res) => {
     res.json(storeDb.listRecentTrackingSummaries());
   });
@@ -298,6 +467,7 @@ async function startServer(): Promise<void> {
           : null;
       const shippingAddress = String(body.shippingAddress || '').trim();
       const shippingDistrict = String(body.shippingDistrict || '').trim();
+      const shippingUbigeo = String(body.shippingUbigeo || '').trim();
       const shippingReference = String(body.shippingReference || '').trim();
       const paymentMethod = String(body.paymentMethod || '') as PaymentMethod;
       const paymentDetails = String(body.paymentDetails || '').trim().slice(0, 140);
@@ -368,6 +538,7 @@ async function startServer(): Promise<void> {
         pickupLocalId,
         shippingAddress,
         shippingDistrict,
+        shippingUbigeo,
         shippingReference,
         paymentMethod,
         paymentDetails: paymentDetails || 'Pago verificado',
@@ -772,6 +943,315 @@ async function startServer(): Promise<void> {
     res.setHeader('Content-Type', 'application/xml; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${xmlDoc.filename}"`);
     res.send(xmlDoc.content);
+  });
+
+  // ---------------------------------------------------------------------------
+  // ERP Staff Backend Routes (Parity with FE NEXTISI PHP ERP)
+  // ---------------------------------------------------------------------------
+  app.post('/api/admin/staff-sales', requireAdmin, (req, res) => {
+    try {
+      const b = req.body || {};
+      const order = storeDb.createStaffSale({
+        tipocomp: ['10', '01', '03'].includes(String(b.tipocomp))
+          ? (String(b.tipocomp) as '10' | '01' | '03')
+          : '03',
+        docType: (['1', '6', '4'].includes(String(b.docType)) ? String(b.docType) : '1') as SunatDocType,
+        docNumber: String(b.docNumber || ''),
+        businessName: String(b.businessName || ''),
+        direccion: String(b.direccion || ''),
+        ubigeo: String(b.ubigeo || ''),
+        telefono: String(b.telefono || ''),
+        email: String(b.email || ''),
+        localId: Number(b.localId || 1),
+        formaPago: b.formaPago === 'Credito' ? 'Credito' : 'Contado',
+        metodoPago: (['visa', 'credito', 'yape', 'plin', 'contra_entrega'].includes(
+          String(b.metodoPago)
+        )
+          ? String(b.metodoPago)
+          : 'contra_entrega') as PaymentMethod,
+        cuotas: b.cuotas ? Number(b.cuotas) : 1,
+        frecuencia: ['semanal', 'quincenal', 'mensual'].includes(String(b.frecuencia))
+          ? (String(b.frecuencia) as 'semanal' | 'quincenal' | 'mensual')
+          : 'mensual',
+        cuotaInicial: b.cuotaInicial ? Number(b.cuotaInicial) : 0,
+        items: Array.isArray(b.items) ? b.items : [],
+      });
+      broadcastEvent('order:created', order);
+      broadcastEvent('product:updated', { refresh: true });
+      res.status(201).json(order);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Error al registrar venta.' });
+    }
+  });
+
+  app.get('/api/admin/clientes', requireAdmin, (req, res) => {
+    const q = typeof req.query.q === 'string' ? req.query.q : undefined;
+    res.json(storeDb.listClientes(q));
+  });
+
+  app.post('/api/admin/clientes', requireAdmin, (req, res) => {
+    try {
+      const b = req.body || {};
+      res.status(201).json(
+        storeDb.upsertCliente({
+          id: b.id ? Number(b.id) : undefined,
+          tipodoc: (['1', '6', '4'].includes(String(b.tipodoc)) ? String(b.tipodoc) : '1') as SunatDocType,
+          nrodoc: String(b.nrodoc || ''),
+          razonSocial: String(b.razonSocial || ''),
+          direccion: String(b.direccion || ''),
+          ubigeo: String(b.ubigeo || ''),
+          telefono: String(b.telefono || ''),
+          email: String(b.email || ''),
+        })
+      );
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Error al guardar cliente.' });
+    }
+  });
+
+  app.delete('/api/admin/clientes/:id', requireAdmin, (req, res) => {
+    storeDb.deleteCliente(Number(req.params.id));
+    res.json({ ok: true });
+  });
+
+  app.get('/api/admin/proveedores', requireAdmin, (_req, res) => {
+    res.json(storeDb.listProveedores());
+  });
+
+  app.post('/api/admin/proveedores', requireAdmin, (req, res) => {
+    try {
+      const b = req.body || {};
+      res.status(201).json(
+        storeDb.upsertProveedor({
+          ruc: String(b.ruc || ''),
+          razonSocial: String(b.razonSocial || ''),
+          direccion: String(b.direccion || ''),
+          telefono: String(b.telefono || ''),
+          email: String(b.email || ''),
+        })
+      );
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Error al guardar proveedor.' });
+    }
+  });
+
+  app.delete('/api/admin/proveedores/:id', requireAdmin, (req, res) => {
+    storeDb.deleteProveedor(Number(req.params.id));
+    res.json({ ok: true });
+  });
+
+  app.get('/api/admin/transportistas', requireAdmin, (_req, res) => {
+    res.json(storeDb.listTransportistas());
+  });
+
+  app.post('/api/admin/transportistas', requireAdmin, (req, res) => {
+    try {
+      const b = req.body || {};
+      res.status(201).json(
+        storeDb.upsertTransportista({
+          ruc: String(b.ruc || ''),
+          razonSocial: String(b.razonSocial || ''),
+          registroMtc: String(b.registroMtc || ''),
+          telefono: String(b.telefono || ''),
+        })
+      );
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Error al guardar transportista.' });
+    }
+  });
+
+  app.delete('/api/admin/transportistas/:id', requireAdmin, (req, res) => {
+    storeDb.deleteTransportista(Number(req.params.id));
+    res.json({ ok: true });
+  });
+
+  app.get('/api/admin/conductores', requireAdmin, (_req, res) => {
+    res.json(storeDb.listConductores());
+  });
+
+  app.post('/api/admin/conductores', requireAdmin, (req, res) => {
+    try {
+      const b = req.body || {};
+      res.status(201).json(
+        storeDb.upsertConductor({
+          nroDoc: String(b.nroDoc || ''),
+          nombre: String(b.nombre || ''),
+          licencia: String(b.licencia || ''),
+          placa: String(b.placa || ''),
+        })
+      );
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Error al guardar conductor.' });
+    }
+  });
+
+  app.delete('/api/admin/conductores/:id', requireAdmin, (req, res) => {
+    storeDb.deleteConductor(Number(req.params.id));
+    res.json({ ok: true });
+  });
+
+  app.get('/api/admin/locales', requireAdmin, (_req, res) => {
+    res.json(storeDb.listLocales());
+  });
+
+  app.post('/api/admin/locales', requireAdmin, (req, res) => {
+    try {
+      const b = req.body || {};
+      res.status(201).json(
+        storeDb.createLocal({
+          nombre: String(b.nombre || ''),
+          tipo: b.tipo === 'ALMACEN' ? 'ALMACEN' : 'TIENDA',
+          direccion: String(b.direccion || ''),
+          telefono: String(b.telefono || ''),
+          numeroSerie: Number(b.numeroSerie || 1),
+        })
+      );
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Error al crear local.' });
+    }
+  });
+
+  app.delete('/api/admin/locales/:id', requireAdmin, (req, res) => {
+    try {
+      storeDb.deleteLocal(Number(req.params.id));
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'No se pudo eliminar local.' });
+    }
+  });
+
+  app.get('/api/admin/compras', requireAdmin, (_req, res) => {
+    res.json(storeDb.listCompras());
+  });
+
+  app.post('/api/admin/compras', requireAdmin, (req, res) => {
+    try {
+      const b = req.body || {};
+      const compra = storeDb.createCompra({
+        tipoDocumento: String(b.tipoDocumento || 'Factura'),
+        serie: String(b.serie || ''),
+        numero: String(b.numero || ''),
+        fechaEmision: String(b.fechaEmision || ''),
+        proveedorId: b.proveedorId ? Number(b.proveedorId) : null,
+        localId: Number(b.localId || 1),
+        observaciones: String(b.observaciones || ''),
+        items: Array.isArray(b.items) ? b.items : [],
+      });
+      broadcastEvent('product:updated', { refresh: true });
+      res.status(201).json(compra);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Error al registrar compra.' });
+    }
+  });
+
+  app.get('/api/admin/kardex', requireAdmin, (req, res) => {
+    const productId = req.query.productId ? Number(req.query.productId) : undefined;
+    res.json(storeDb.listKardex(productId));
+  });
+
+  app.get('/api/admin/pagos-recibidos', requireAdmin, (_req, res) => {
+    res.json(storeDb.listPagosRecibidos());
+  });
+
+  app.post('/api/admin/pagos-recibidos', requireAdmin, (req, res) => {
+    try {
+      const b = req.body || {};
+      const pago = storeDb.createPagoRecibido({
+        orderId: Number(b.orderId),
+        monto: Number(b.monto),
+        metodoPago: String(b.metodoPago || 'Efectivo'),
+        comprobantePago: String(b.comprobantePago || ''),
+        observacion: String(b.observacion || ''),
+      });
+      res.status(201).json(pago);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Error al registrar pago.' });
+    }
+  });
+
+  app.get('/api/admin/creditos', requireAdmin, (_req, res) => {
+    res.json(storeDb.listCreditos());
+  });
+
+  app.post('/api/admin/creditos', requireAdmin, (req, res) => {
+    try {
+      const b = req.body || {};
+      const cred = storeDb.createCredito({
+        orderId: Number(b.orderId),
+        cuotaInicial: Number(b.cuotaInicial || 0),
+        numCuotas: Number(b.numCuotas || 1),
+        frecuencia: ['semanal', 'quincenal', 'mensual'].includes(String(b.frecuencia))
+          ? (String(b.frecuencia) as 'semanal' | 'quincenal' | 'mensual')
+          : 'mensual',
+      });
+      res.status(201).json(cred);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Error al crear crédito.' });
+    }
+  });
+
+  app.post('/api/admin/creditos/:id/pagar', requireAdmin, (req, res) => {
+    try {
+      const b = req.body || {};
+      const updated = storeDb.payCuotaCredito(
+        Number(req.params.id),
+        Number(b.cuotaId),
+        Number(b.monto),
+        String(b.metodoPago || 'Efectivo')
+      );
+      res.json(updated);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Error al pagar cuota.' });
+    }
+  });
+
+  app.get('/api/admin/traslados', requireAdmin, (_req, res) => {
+    res.json(storeDb.listTraslados());
+  });
+
+  app.post('/api/admin/traslados', requireAdmin, (req, res) => {
+    try {
+      const b = req.body || {};
+      const tr = storeDb.createTraslado({
+        fecha: String(b.fecha || ''),
+        origenLocalId: Number(b.origenLocalId),
+        destinoLocalId: Number(b.destinoLocalId),
+        observaciones: String(b.observaciones || ''),
+        items: Array.isArray(b.items) ? b.items : [],
+      });
+      res.status(201).json(tr);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Error al registrar traslado.' });
+    }
+  });
+
+  app.patch('/api/admin/traslados/:id/anular', requireAdmin, (req, res) => {
+    res.json(storeDb.anularTraslado(Number(req.params.id)));
+  });
+
+  app.get('/api/admin/usuarios', requireAdmin, (_req, res) => {
+    res.json(storeDb.listUsuariosErp());
+  });
+
+  app.post('/api/admin/usuarios', requireAdmin, (req, res) => {
+    try {
+      const b = req.body || {};
+      res.status(201).json(
+        storeDb.createUsuarioErp({
+          nombre: String(b.nombre || ''),
+          usuario: String(b.usuario || ''),
+          email: String(b.email || ''),
+          rol: b.rol === 'admin' ? 'admin' : 'vendedor',
+          localId: Number(b.localId || 1),
+        })
+      );
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Error al crear usuario.' });
+    }
+  });
+
+  app.patch('/api/admin/usuarios/:id', requireAdmin, (req, res) => {
+    res.json(storeDb.toggleUsuarioErp(Number(req.params.id), Boolean(req.body?.activo)));
   });
 
   app.get('/api/admin/export-sql', requireAdmin, (_req, res) => {

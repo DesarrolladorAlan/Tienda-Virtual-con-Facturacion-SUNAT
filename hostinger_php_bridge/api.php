@@ -314,6 +314,117 @@ try {
     // -------------------------------------------------------------------------
     // Public Storefront Endpoints (reading directly from producto & locales)
     // -------------------------------------------------------------------------
+    if (($method === 'POST' || $method === 'GET') && $route === '/consulta-documento') {
+        $body = $method === 'POST' ? readJsonBody() : [];
+        $tipoDoc = (string) ($body['tipoDoc'] ?? $_GET['tipoDoc'] ?? '1');
+        $numero = preg_replace('/\D+/', '', (string) ($body['numero'] ?? $_GET['numero'] ?? ''));
+
+        if ($tipoDoc === '1' && strlen($numero) !== 8) {
+            jsonResponse(['error' => 'El DNI debe tener 8 dígitos.'], 400);
+        }
+        if ($tipoDoc === '6' && strlen($numero) !== 11) {
+            jsonResponse(['error' => 'El RUC debe tener 11 dígitos.'], 400);
+        }
+
+        // 1. Cache local en tabla cliente
+        $stmtCli = $pdo->prepare('SELECT nrodoc, razon_social, direccion FROM cliente WHERE nrodoc = ? LIMIT 1');
+        $stmtCli->execute([$numero]);
+        if ($cli = $stmtCli->fetch()) {
+            jsonResponse([
+                'found' => true,
+                'source' => 'erp_local',
+                'tipoDoc' => $tipoDoc,
+                'numero' => $numero,
+                'nombreCompleto' => (string) $cli['razon_social'],
+                'razonSocial' => (string) $cli['razon_social'],
+                'direccion' => (string) ($cli['direccion'] ?? ''),
+                'distrito' => '',
+                'ubigeo' => '',
+            ]);
+        }
+
+        // 2. api.json.pe si hay token en variable de entorno, caso contrario apis.net.pe
+        $jsonPeToken = getenv('JSONPE_API_TOKEN') ?: '';
+        $resultPayload = null;
+        if ($jsonPeToken !== '' && in_array($tipoDoc, ['1', '6'], true)) {
+            $endpoint = $tipoDoc === '6' ? 'https://api.json.pe/api/ruc' : 'https://api.json.pe/api/dni';
+            $field = $tipoDoc === '6' ? 'ruc' : 'dni';
+            $ch = curl_init($endpoint);
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_POST => true,
+                CURLOPT_TIMEOUT => 6,
+                CURLOPT_HTTPHEADER => [
+                    'Authorization: Bearer ' . $jsonPeToken,
+                    'Content-Type: application/json',
+                    'Accept: application/json',
+                ],
+                CURLOPT_POSTFIELDS => json_encode([$field => $numero]),
+            ]);
+            $raw = curl_exec($ch);
+            $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+            if ($raw && $code >= 200 && $code < 300) {
+                $dec = json_decode($raw, true);
+                if (!empty($dec['success']) && !empty($dec['data'])) {
+                    $d = $dec['data'];
+                    $nombre = $tipoDoc === '6'
+                        ? (string) ($d['nombre_o_razon_social'] ?? $d['razon_social'] ?? '')
+                        : trim((string) ($d['nombre_completo'] ?? (($d['nombres'] ?? '') . ' ' . ($d['apellido_paterno'] ?? '') . ' ' . ($d['apellido_materno'] ?? ''))));
+                    if ($nombre !== '') {
+                        $resultPayload = [
+                            'found' => true,
+                            'source' => 'json.pe',
+                            'tipoDoc' => $tipoDoc,
+                            'numero' => $numero,
+                            'nombreCompleto' => $nombre,
+                            'razonSocial' => $nombre,
+                            'direccion' => (string) ($d['direccion_completa'] ?? $d['direccion'] ?? ''),
+                            'distrito' => (string) ($d['distrito'] ?? ''),
+                            'ubigeo' => (string) ($d['ubigeo_sunat'] ?? ''),
+                        ];
+                    }
+                }
+            }
+        }
+
+        if (!$resultPayload && in_array($tipoDoc, ['1', '6'], true)) {
+            $url = $tipoDoc === '6'
+                ? 'https://api.apis.net.pe/v1/ruc?numero=' . urlencode($numero)
+                : 'https://api.apis.net.pe/v1/dni?numero=' . urlencode($numero);
+            $ch = curl_init($url);
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_TIMEOUT => 6,
+                CURLOPT_HTTPHEADER => ['Accept: application/json'],
+            ]);
+            $raw = curl_exec($ch);
+            $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+            if ($raw && $code >= 200 && $code < 300) {
+                $d = json_decode($raw, true);
+                $nombre = trim((string) ($d['nombre'] ?? (($d['nombres'] ?? '') . ' ' . ($d['apellidoPaterno'] ?? '') . ' ' . ($d['apellidoMaterno'] ?? ''))));
+                if ($nombre !== '') {
+                    $resultPayload = [
+                        'found' => true,
+                        'source' => 'apis.net.pe',
+                        'tipoDoc' => $tipoDoc,
+                        'numero' => $numero,
+                        'nombreCompleto' => $nombre,
+                        'razonSocial' => $nombre,
+                        'direccion' => (string) ($d['direccion'] ?? ''),
+                        'distrito' => (string) ($d['distrito'] ?? ''),
+                        'ubigeo' => (string) ($d['ubigeo'] ?? ''),
+                        'estado' => (string) ($d['estado'] ?? ''),
+                        'condicion' => (string) ($d['condicion'] ?? ''),
+                    ];
+                }
+            }
+        }
+
+        jsonResponse($resultPayload ?: ['found' => false, 'tipoDoc' => $tipoDoc, 'numero' => $numero]);
+    }
+
     if ($method === 'GET' && $route === '/locales') {
         $rows = $pdo->query(
             'SELECT id, nombre, tipo, COALESCE(direccion, "") AS direccion, COALESCE(telefono, "") AS telefono

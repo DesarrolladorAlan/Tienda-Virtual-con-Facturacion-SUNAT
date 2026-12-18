@@ -1,21 +1,35 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Archive,
+  ArrowRightLeft,
   BellRing,
+  Building2,
+  CalendarClock,
   CheckCircle2,
+  CreditCard,
   Database,
   Download,
   Edit3,
   FileCheck2,
+  FilePlus2,
   FileText,
+  HandCoins,
   KeyRound,
   LogOut,
+  Menu,
+  Package,
   PackagePlus,
   Plus,
   RotateCcw,
+  Search,
   ShieldCheck,
+  ShoppingCart,
+  Store,
   Trash2,
   Truck,
   Upload,
+  Users,
+  X,
 } from 'lucide-react';
 import {
   formatPEN,
@@ -32,6 +46,7 @@ import {
   type Order,
   type OrderStatus,
   type Product,
+  type StoreLocal,
   type StoreStats,
   type SunatSeries,
   type UbigeoEntry,
@@ -39,6 +54,7 @@ import {
 import { SafeImage } from './SafeImage';
 import { SunatDocumentModal, type SunatModalDocument } from './SunatDocumentModal';
 import { SunatGuiasNotasTab } from './SunatGuiasNotasTab';
+import { ErpModulesTabs, type ErpSectionId } from './ErpModulesTabs';
 
 interface SellerPanelViewProps {
   adminToken: string | null;
@@ -47,8 +63,6 @@ interface SellerPanelViewProps {
   onProductsChanged: () => void;
   onOpenTracking: (code: string) => void;
 }
-
-type AdminTab = 'productos' | 'pedidos' | 'guias_notas' | 'hostinger';
 
 const STUDIO_PRESETS = [
   {
@@ -98,12 +112,15 @@ export const SellerPanelView: React.FC<SellerPanelViewProps> = ({
   const [authError, setAuthError] = useState('');
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<AdminTab>('productos');
+  const [activeTab, setActiveTab] = useState<ErpSectionId>('pedidos');
+  const [sidebarSearch, setSidebarSearch] = useState('');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [orders, setOrders] = useState<Order[]>([]);
   const [stats, setStats] = useState<StoreStats | null>(null);
   const [emisor, setEmisor] = useState<EmisorConfig | null>(null);
   const [sunatSeries, setSunatSeries] = useState<SunatSeries[]>([]);
   const [ubigeos, setUbigeos] = useState<UbigeoEntry[]>([]);
+  const [locales, setLocales] = useState<StoreLocal[]>([]);
   const [guias, setGuias] = useState<GuiaRemision[]>([]);
   const [notasCredito, setNotasCredito] = useState<NotaCredito[]>([]);
   const [modalDoc, setModalDoc] = useState<SunatModalDocument | null>(null);
@@ -159,13 +176,14 @@ export const SellerPanelView: React.FC<SellerPanelViewProps> = ({
     if (!adminToken) return;
     try {
       const headers = { Authorization: `Bearer ${adminToken}` };
-      const [ordersRes, statsRes, emisorRes, seriesRes, ubigRes, guiasRes, ncRes] =
+      const [ordersRes, statsRes, emisorRes, seriesRes, ubigRes, localesRes, guiasRes, ncRes] =
         await Promise.all([
           fetch('/api/admin/orders', { headers }),
           fetch('/api/admin/stats', { headers }),
           fetch('/api/admin/emisor', { headers }),
           fetch('/api/admin/series', { headers }),
           fetch('/api/admin/ubigeos', { headers }),
+          fetch('/api/admin/locales', { headers }),
           fetch('/api/admin/guias', { headers }),
           fetch('/api/admin/notas-credito', { headers }),
         ]);
@@ -180,6 +198,7 @@ export const SellerPanelView: React.FC<SellerPanelViewProps> = ({
       if (emisorRes.ok) setEmisor((await emisorRes.json()) as EmisorConfig);
       if (seriesRes.ok) setSunatSeries((await seriesRes.json()) as SunatSeries[]);
       if (ubigRes.ok) setUbigeos((await ubigRes.json()) as UbigeoEntry[]);
+      if (localesRes.ok) setLocales((await localesRes.json()) as StoreLocal[]);
       if (guiasRes.ok) setGuias((await guiasRes.json()) as GuiaRemision[]);
       if (ncRes.ok) setNotasCredito((await ncRes.json()) as NotaCredito[]);
 
@@ -649,54 +668,288 @@ export const SellerPanelView: React.FC<SellerPanelViewProps> = ({
     );
   }
 
+  const menuGroups: Array<{
+    group: string;
+    items: Array<{
+      id: ErpSectionId;
+      subMode?: 'guia' | 'nc' | 'emisor';
+      label: string;
+      badge?: number;
+      icon: React.ReactNode;
+    }>;
+  }> = [
+    {
+      group: 'Facturación y Ventas',
+      items: [
+        {
+          id: 'pedidos',
+          label: 'Pedidos Web y Ventas',
+          badge: orders.length,
+          icon: <FileCheck2 className="w-4 h-4 shrink-0" />,
+        },
+        {
+          id: 'pos_proforma',
+          label: 'Proforma / Venta Directa',
+          icon: <FilePlus2 className="w-4 h-4 shrink-0" />,
+        },
+        {
+          id: 'guias_notas',
+          subMode: 'guia',
+          label: 'Guías de Remisión (09)',
+          badge: guias.length,
+          icon: <Truck className="w-4 h-4 shrink-0" />,
+        },
+        {
+          id: 'guias_notas',
+          subMode: 'nc',
+          label: 'Notas de Crédito (07)',
+          badge: notasCredito.length,
+          icon: <RotateCcw className="w-4 h-4 shrink-0" />,
+        },
+        {
+          id: 'pagos_recibidos',
+          label: 'Pagos Recibidos',
+          icon: <HandCoins className="w-4 h-4 shrink-0" />,
+        },
+      ],
+    },
+    {
+      group: 'Créditos y Cobranza',
+      items: [
+        {
+          id: 'creditos_registro',
+          label: 'Registro de Crédito',
+          icon: <CreditCard className="w-4 h-4 shrink-0" />,
+        },
+        {
+          id: 'creditos_consulta',
+          label: 'Pago y Consulta Créditos',
+          icon: <HandCoins className="w-4 h-4 shrink-0" />,
+        },
+        {
+          id: 'creditos_vencimientos',
+          label: 'Reporte Vencimientos',
+          icon: <CalendarClock className="w-4 h-4 shrink-0" />,
+        },
+      ],
+    },
+    {
+      group: 'Inventario y Almacén',
+      items: [
+        {
+          id: 'productos',
+          label: 'Productos',
+          badge: products.length,
+          icon: <Package className="w-4 h-4 shrink-0" />,
+        },
+        {
+          id: 'compras',
+          label: 'Compras a Proveedor',
+          icon: <ShoppingCart className="w-4 h-4 shrink-0" />,
+        },
+        {
+          id: 'stock_general',
+          label: 'Stock General',
+          icon: <PackagePlus className="w-4 h-4 shrink-0" />,
+        },
+        {
+          id: 'kardex',
+          label: 'Kardex de Productos',
+          icon: <Archive className="w-4 h-4 shrink-0" />,
+        },
+        {
+          id: 'locales',
+          label: 'Locales y Sucursales',
+          badge: locales.length,
+          icon: <Store className="w-4 h-4 shrink-0" />,
+        },
+        {
+          id: 'traslados',
+          label: 'Traslados entre Locales',
+          icon: <ArrowRightLeft className="w-4 h-4 shrink-0" />,
+        },
+      ],
+    },
+    {
+      group: 'Directorio Comercial',
+      items: [
+        {
+          id: 'clientes',
+          label: 'Clientes',
+          icon: <Users className="w-4 h-4 shrink-0" />,
+        },
+        {
+          id: 'proveedores',
+          label: 'Proveedores',
+          icon: <Building2 className="w-4 h-4 shrink-0" />,
+        },
+        {
+          id: 'transportistas',
+          label: 'Transportistas / Choferes',
+          icon: <Truck className="w-4 h-4 shrink-0" />,
+        },
+      ],
+    },
+    {
+      group: 'Administración',
+      items: [
+        {
+          id: 'usuarios',
+          label: 'Usuarios y Roles',
+          icon: <Users className="w-4 h-4 shrink-0" />,
+        },
+        {
+          id: 'guias_notas',
+          subMode: 'emisor',
+          label: 'Configuración Emisor SUNAT',
+          icon: <ShieldCheck className="w-4 h-4 shrink-0" />,
+        },
+        {
+          id: 'hostinger',
+          label: 'Base de Datos Hostinger',
+          icon: <Database className="w-4 h-4 shrink-0" />,
+        },
+      ],
+    },
+  ];
+
+  const normalizedQuery = sidebarSearch.trim().toLowerCase();
+  const filteredGroups = menuGroups
+    .map((g) => ({
+      ...g,
+      items: g.items.filter(
+        (item) =>
+          !normalizedQuery ||
+          item.label.toLowerCase().includes(normalizedQuery) ||
+          g.group.toLowerCase().includes(normalizedQuery)
+      ),
+    }))
+    .filter((g) => g.items.length > 0);
+
+  const selectMenuItem = (id: ErpSectionId, subMode?: 'guia' | 'nc' | 'emisor') => {
+    setActiveTab(id);
+    if (subMode) {
+      setGuiasSubMode(subMode);
+    }
+    setMobileMenuOpen(false);
+  };
+
+  const activeItemLabel =
+    menuGroups
+      .flatMap((g) => g.items)
+      .find((i) => i.id === activeTab && (!i.subMode || i.subMode === guiasSubMode))?.label ||
+    'Panel ERP SUNAT';
+
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
+    <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-8">
       {/* Seller Panel Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-7 border-b border-slate-200">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-slate-200">
         <div>
           <p className="text-xs font-medium text-[#1D4ED8]">
-            Administración de tienda en tiempo real
+            Sistema ERP, Inventario y Facturación Electrónica SUNAT
           </p>
-          <h1 className="mt-1 font-display text-3xl font-semibold text-slate-900 tracking-tight">
-            Panel de Control Mercova
+          <h1 className="mt-1 font-display text-2xl sm:text-3xl font-semibold text-slate-900 tracking-tight">
+            Panel de Control · {activeItemLabel}
           </h1>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="inline-flex flex-wrap items-center p-1 bg-slate-200/60 rounded-xl">
-            {(
-              [
-                { id: 'productos', label: 'Productos' },
-                { id: 'pedidos', label: `Pedidos y Facturación (${orders.length})` },
-                { id: 'guias_notas', label: 'Guías y Notas' },
-                { id: 'hostinger', label: 'Base de Datos Hostinger' },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-                  activeTab === tab.id
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen((v) => !v)}
+            className="lg:hidden inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-200 rounded-xl"
+          >
+            {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+            <span>Menú ERP</span>
+          </button>
 
           <button
             type="button"
             onClick={handleLogout}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 bg-white border border-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 bg-white border border-slate-200 rounded-xl transition-colors whitespace-nowrap shrink-0"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span>Salir</span>
           </button>
         </div>
       </div>
+
+      <div className="mt-7 grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
+        {/* Left Sidebar Menu (Full ERP Options like index.php) */}
+        <aside
+          className={`lg:col-span-3 xl:col-span-3 bg-slate-900 text-slate-100 rounded-2xl p-4 space-y-4 lg:sticky lg:top-24 ${
+            mobileMenuOpen ? 'block' : 'hidden lg:block'
+          }`}
+        >
+          <div className="px-2 pt-1 pb-3 border-b border-slate-800 flex items-center justify-between">
+            <div>
+              <p className="text-xs font-bold tracking-wide text-white uppercase">FE MERCOVA ERP</p>
+              <p className="text-[11px] text-slate-400">
+                {emisor ? `${emisor.ruc} · ${emisor.razonSocial.slice(0, 22)}` : 'Administrador'}
+              </p>
+            </div>
+            <span className="px-2 py-0.5 text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 rounded">
+              SUNAT
+            </span>
+          </div>
+
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="search"
+              value={sidebarSearch}
+              onChange={(e) => setSidebarSearch(e.target.value)}
+              placeholder="Buscar módulo..."
+              aria-label="Buscar en el menú del panel"
+              className="w-full pl-8 pr-3 py-2 text-xs bg-slate-800/90 text-white placeholder:text-slate-400 border border-slate-700 rounded-xl focus:outline-none focus:border-[#3B82F6]"
+            />
+          </div>
+
+          <nav className="space-y-4 max-h-[70vh] overflow-y-auto pr-1" aria-label="Menú del personal">
+            {filteredGroups.map((group) => (
+              <div key={group.group} className="space-y-1">
+                <p className="px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  {group.group}
+                </p>
+                <div className="space-y-0.5">
+                  {group.items.map((item) => {
+                    const isActive =
+                      activeTab === item.id && (!item.subMode || guiasSubMode === item.subMode);
+                    return (
+                      <button
+                        key={`${item.id}-${item.subMode || 'default'}`}
+                        type="button"
+                        onClick={() => selectMenuItem(item.id, item.subMode)}
+                        className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-medium transition-colors text-left ${
+                          isActive
+                            ? 'bg-[#1D4ED8] text-white shadow-sm'
+                            : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          {item.icon}
+                          <span className="truncate">{item.label}</span>
+                        </span>
+                        {typeof item.badge === 'number' && (
+                          <span
+                            className={`px-1.5 py-0.5 text-[10px] font-mono rounded ${
+                              isActive ? 'bg-white/20 text-white' : 'bg-slate-800 text-slate-300'
+                            }`}
+                          >
+                            {item.badge}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </nav>
+        </aside>
+
+        {/* Main Workspace Content */}
+        <div className="lg:col-span-9 xl:col-span-9 min-w-0 space-y-6">
 
       {/* KPI Summary Row (4-column tabular metrics) */}
       {stats && (
@@ -1573,6 +1826,29 @@ CREATE TABLE IF NOT EXISTS tienda_tracking (
           </div>
         </div>
       )}
+
+      {/* ERP Operational Modules (Proforma POS, Pagos, Créditos, Compras, Stock, Kardex, Locales, Traslados, Directorio, Usuarios) */}
+      {activeTab !== 'productos' &&
+        activeTab !== 'pedidos' &&
+        activeTab !== 'guias_notas' &&
+        activeTab !== 'hostinger' && (
+          <ErpModulesTabs
+            section={activeTab}
+            adminToken={adminToken}
+            products={products}
+            orders={orders}
+            locales={locales}
+            emisor={emisor}
+            onRefreshAll={async () => {
+              onProductsChanged();
+              await loadAdminData();
+            }}
+            onOpenDocModal={(doc) => setModalDoc(doc)}
+            onFeedback={(msg) => setFeedbackMsg(msg)}
+          />
+        )}
+        </div>
+      </div>
 
       {emisor && (
         <SunatDocumentModal
