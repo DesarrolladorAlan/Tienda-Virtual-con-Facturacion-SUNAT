@@ -6,9 +6,10 @@
  */
 
 define('DB_HOST', getenv('DB_HOST') ?: 'localhost');
+define('DB_PORT', getenv('DB_PORT') ?: '3306');
 define('DB_NAME', getenv('DB_NAME') ?: 'u619026678_db_k7m2x9');
-define('DB_USER', getenv('DB_USER') ?: 'REEMPLAZAR_USUARIO_MYSQL');
-define('DB_PASS', getenv('DB_PASS') ?: 'REEMPLAZAR_PASSWORD_MYSQL');
+define('DB_USER', getenv('DB_USER') ?: 'u619026678_usr_a4f8c1');
+define('DB_PASS', getenv('DB_PASSWORD') ?: getenv('DB_PASS') ?: '');
 define('DB_CHARSET', 'utf8mb4');
 
 // IDs por defecto en tu ERP (tabla `emisor` y `locales`)
@@ -33,8 +34,9 @@ function getTiendaPdo(): PDO
     }
 
     $dsn = sprintf(
-        'mysql:host=%s;dbname=%s;charset=%s',
+        'mysql:host=%s;port=%s;dbname=%s;charset=%s',
         DB_HOST,
+        DB_PORT,
         DB_NAME,
         DB_CHARSET
     );

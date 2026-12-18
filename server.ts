@@ -7,8 +7,8 @@ import multer from 'multer';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { WebSocket, WebSocketServer } from 'ws';
-import { storeDb } from './server/db';
-import { padCorrelativo } from './server/sunat';
+import { storeDb } from './server/db.ts';
+import { padCorrelativo } from './server/sunat.ts';
 import {
   ORDER_STATUS_META,
   type DeliveryType,
@@ -19,11 +19,11 @@ import {
   type SunatCompType,
   type SunatDocType,
   type SunatReceiptType,
-} from './src/types';
+} from './src/types.ts';
 
 dotenv.config();
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
 if (!fs.existsSync(UPLOADS_DIR)) {
   fs.mkdirSync(UPLOADS_DIR, { recursive: true });
@@ -151,6 +151,11 @@ async function startServer(): Promise<void> {
 
   wss.on('connection', (ws) => {
     ws.send(JSON.stringify({ event: 'ws:connected', payload: { ok: true } }));
+  });
+
+  // Health check endpoint for hosting providers (Hostinger / Cloud Run)
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true });
   });
 
   // ---------------------------------------------------------------------------

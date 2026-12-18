@@ -35,15 +35,15 @@ import type {
   TrasladoErp,
   UbigeoEntry,
   UsuarioErp,
-} from '../src/types';
-import { PRODUCT_UNITS_META, SUNAT_GRE_MOTIVOS, SUNAT_NC_MOTIVOS } from '../src/types';
+} from '../src/types.ts';
+import { PRODUCT_UNITS_META, SUNAT_GRE_MOTIVOS, SUNAT_NC_MOTIVOS } from '../src/types.ts';
 import {
   buildCreditNoteXml,
   buildDespatchAdviceXml,
   buildInvoiceXml,
   padCorrelativo,
   type SunatVentaDetalleXmlItem,
-} from './sunat';
+} from './sunat.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 if (!fs.existsSync(DATA_DIR)) {

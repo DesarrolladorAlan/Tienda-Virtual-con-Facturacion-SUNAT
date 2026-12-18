@@ -1,4 +1,4 @@
-import type { EmisorConfig, GuiaRemisionItem, NotaCreditoItem } from '../src/types';
+import type { EmisorConfig, GuiaRemisionItem, NotaCreditoItem } from '../src/types.ts';
 
 export function escapeXml(value: string | number | null | undefined): string {
   return String(value ?? '')
