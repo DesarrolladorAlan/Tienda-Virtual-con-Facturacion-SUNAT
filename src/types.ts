@@ -21,6 +21,19 @@ export type SunatEstado =
   | 'no_recibida';
 export type DeliveryType = 'DELIVERY' | 'LOCAL';
 
+export type ProductUnitCode = 'NIU' | 'DEC' | 'DZN' | 'CEN' | 'BX';
+
+export const PRODUCT_UNITS_META: Record<
+  ProductUnitCode,
+  { code: ProductUnitCode; label: string; shortLabel: string; defaultFactor: number }
+> = {
+  NIU: { code: 'NIU', label: 'Unidades', shortLabel: 'UND', defaultFactor: 1 },
+  DEC: { code: 'DEC', label: 'Decenas (x10)', shortLabel: 'DEC', defaultFactor: 10 },
+  DZN: { code: 'DZN', label: 'Docenas (x12)', shortLabel: 'DOC', defaultFactor: 12 },
+  CEN: { code: 'CEN', label: 'Cientos (x100)', shortLabel: 'CEN', defaultFactor: 100 },
+  BX: { code: 'BX', label: 'Cajas', shortLabel: 'CAJ', defaultFactor: 1 },
+};
+
 export interface StoreLocal {
   id: number;
   nombre: string;
@@ -79,6 +92,8 @@ export interface Product {
   specs: string[];
   variants: string[];
   featured: boolean;
+  unitCode?: ProductUnitCode;
+  unitsPerPack?: number;
   createdAt: string;
 }
 
@@ -94,6 +109,9 @@ export interface OrderItem {
   name: string;
   imageUrl: string;
   variant: string;
+  unitCode?: ProductUnitCode;
+  unitFactor?: number;
+  baseQuantity?: number;
   unitPrice: number;
   quantity: number;
 }
@@ -129,6 +147,7 @@ export interface Order {
   shippingReference: string;
   paymentMethod: PaymentMethod;
   paymentDetails: string;
+  formasPago?: SplitPaymentEntry[];
   subtotal: number;
   opGravadas: number;
   igvAmount: number;
@@ -153,6 +172,14 @@ export interface Order {
   trackingEvents: TrackingEvent[];
   createdAt: string;
   updatedAt: string;
+}
+
+export interface SplitPaymentEntry {
+  id?: number;
+  metodo: PaymentMethod;
+  forma: string;
+  monto: number;
+  nroOperacion?: string;
 }
 
 export interface GuiaRemisionItem {

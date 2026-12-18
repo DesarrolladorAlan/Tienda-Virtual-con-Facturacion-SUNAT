@@ -15,6 +15,7 @@ import {
   type DocumentoLookupResult,
   type OrderStatus,
   type PaymentMethod,
+  type ProductUnitCode,
   type SunatCompType,
   type SunatDocType,
   type SunatReceiptType,
@@ -629,6 +630,12 @@ async function startServer(): Promise<void> {
         return;
       }
 
+      const unitCode = (['NIU', 'DEC', 'DZN', 'CEN', 'BX'].includes(String(b.unitCode))
+        ? String(b.unitCode)
+        : 'NIU') as ProductUnitCode;
+      const unitsPerPack =
+        unitCode === 'BX' ? Math.max(1, Math.floor(Number(b.unitsPerPack || 1))) : undefined;
+
       const product = storeDb.createProduct({
         sku,
         name,
@@ -646,6 +653,8 @@ async function startServer(): Promise<void> {
         specs: specs.length > 0 ? specs : ['Garantía oficial en tienda', 'Empaque sellado de fábrica'],
         variants: variants.length > 0 ? variants : ['Estándar'],
         featured: Boolean(b.featured),
+        unitCode,
+        unitsPerPack,
       });
 
       broadcastEvent('product:created', product, {
@@ -699,6 +708,12 @@ async function startServer(): Promise<void> {
           ? b.variants.map((v: unknown) => String(v).trim()).filter(Boolean)
           : undefined,
         featured: b.featured !== undefined ? Boolean(b.featured) : undefined,
+        unitCode:
+          b.unitCode !== undefined && ['NIU', 'DEC', 'DZN', 'CEN', 'BX'].includes(String(b.unitCode))
+            ? (String(b.unitCode) as ProductUnitCode)
+            : undefined,
+        unitsPerPack:
+          b.unitsPerPack !== undefined ? Math.max(1, Math.floor(Number(b.unitsPerPack))) : undefined,
       });
 
       if (!updated) {
@@ -969,6 +984,19 @@ async function startServer(): Promise<void> {
         )
           ? String(b.metodoPago)
           : 'contra_entrega') as PaymentMethod,
+        formasPago: Array.isArray(b.formasPago)
+          ? b.formasPago
+              .map((fp: Record<string, unknown>) => ({
+                metodo: (['visa', 'credito', 'yape', 'plin', 'contra_entrega'].includes(
+                  String(fp?.metodo)
+                )
+                  ? String(fp.metodo)
+                  : 'contra_entrega') as PaymentMethod,
+                monto: Number(fp?.monto || 0),
+                nroOperacion: String(fp?.nroOperacion || ''),
+              }))
+              .filter((fp: { monto: number }) => fp.monto > 0)
+          : undefined,
         cuotas: b.cuotas ? Number(b.cuotas) : 1,
         frecuencia: ['semanal', 'quincenal', 'mensual'].includes(String(b.frecuencia))
           ? (String(b.frecuencia) as 'semanal' | 'quincenal' | 'mensual')
@@ -1259,12 +1287,16 @@ async function startServer(): Promise<void> {
     res.setHeader('Content-Type', 'application/sql; charset=utf-8');
     res.setHeader(
       'Content-Disposition',
-      'attachment; filename="tienda_extension_weallytumex.sql"'
+      'attachment; filename="tienda_extension_db_k7m2x9.sql"'
     );
     res.send(sqlDump);
   });
 
   const BRIDGE_ALLOWLIST: Record<string, { filename: string; contentType: string }> = {
+    'crear_base_datos_completa.sql': {
+      filename: 'crear_base_datos_completa.sql',
+      contentType: 'application/sql; charset=utf-8',
+    },
     'tienda_extension.sql': {
       filename: 'tienda_extension.sql',
       contentType: 'application/sql; charset=utf-8',
@@ -1305,6 +1337,22 @@ async function startServer(): Promise<void> {
     res.setHeader('Content-Type', entry.contentType);
     res.setHeader('Content-Disposition', `attachment; filename="${entry.filename}"`);
     res.sendFile(filePath);
+  });
+
+  // ---------------------------------------------------------------------------
+  // API 404 & Favicon Handlers (prevent stray 404 Not Found browser/asset errors)
+  // ---------------------------------------------------------------------------
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'Endpoint API no encontrado.' });
+  });
+
+  app.get('/favicon.ico', (_req, res) => {
+    const svgPath = path.resolve(process.cwd(), 'public', 'favicon.svg');
+    if (fs.existsSync(svgPath)) {
+      res.type('image/svg+xml').sendFile(svgPath);
+      return;
+    }
+    res.status(204).end();
   });
 
   // ---------------------------------------------------------------------------

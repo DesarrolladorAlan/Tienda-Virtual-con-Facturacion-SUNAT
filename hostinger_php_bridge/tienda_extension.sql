@@ -1,5 +1,5 @@
 -- ============================================================================
--- EXTENSIÓN DE TIENDA VIRTUAL PARA TU BASE DE DATOS SUNAT: u619026678_weallytumex
+-- EXTENSIÓN DE TIENDA VIRTUAL PARA TU BASE DE DATOS SUNAT: u619026678_db_k7m2x9
 -- ============================================================================
 -- Este script NO modifica tus tablas existentes (producto, cliente, venta,
 -- detalle, venta_formas_pago, locales, stock_local).

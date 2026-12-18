@@ -36,6 +36,7 @@ import {
   formatSunatCorrelativo,
   ORDER_STATUS_META,
   PAYMENT_METHOD_LABELS,
+  PRODUCT_UNITS_META,
   STORE_CATEGORIES,
   SUNAT_COMP_LABELS,
   SUNAT_DOC_LABELS,
@@ -46,6 +47,7 @@ import {
   type Order,
   type OrderStatus,
   type Product,
+  type ProductUnitCode,
   type StoreLocal,
   type StoreStats,
   type SunatSeries,
@@ -141,6 +143,8 @@ export const SellerPanelView: React.FC<SellerPanelViewProps> = ({
   const [formPrice, setFormPrice] = useState('');
   const [formComparePrice, setFormComparePrice] = useState('');
   const [formStock, setFormStock] = useState('15');
+  const [formUnitCode, setFormUnitCode] = useState<ProductUnitCode>('NIU');
+  const [formUnitsPerPack, setFormUnitsPerPack] = useState('1');
   const [formSku, setFormSku] = useState('');
   const [formShipping, setFormShipping] = useState('Envío gratis 24h');
   const [formDescription, setFormDescription] = useState('');
@@ -284,6 +288,8 @@ export const SellerPanelView: React.FC<SellerPanelViewProps> = ({
     setFormPrice('');
     setFormComparePrice('');
     setFormStock('15');
+    setFormUnitCode('NIU');
+    setFormUnitsPerPack('1');
     setFormSku('');
     setFormShipping('Envío gratis 24h');
     setFormDescription('');
@@ -294,6 +300,8 @@ export const SellerPanelView: React.FC<SellerPanelViewProps> = ({
   };
 
   const startEditProduct = (p: Product) => {
+    const uCode: ProductUnitCode = p.unitCode || 'NIU';
+    const uPack = p.unitsPerPack || PRODUCT_UNITS_META[uCode].defaultFactor || 1;
     setEditingProductId(p.id);
     setFormName(p.name);
     setFormBrand(p.brand);
@@ -301,6 +309,8 @@ export const SellerPanelView: React.FC<SellerPanelViewProps> = ({
     setFormPrice(String(p.price));
     setFormComparePrice(p.compareAtPrice ? String(p.compareAtPrice) : '');
     setFormStock(String(p.stock));
+    setFormUnitCode(uCode);
+    setFormUnitsPerPack(String(uPack));
     setFormSku(p.sku);
     setFormShipping(p.shippingLabel);
     setFormDescription(p.description);
@@ -352,6 +362,11 @@ export const SellerPanelView: React.FC<SellerPanelViewProps> = ({
         price: Number(formPrice),
         compareAtPrice: formComparePrice.trim() ? Number(formComparePrice) : null,
         stock: Number(formStock),
+        unitCode: formUnitCode,
+        unitsPerPack:
+          formUnitCode === 'BX'
+            ? Math.max(1, Math.floor(Number(formUnitsPerPack || 12)))
+            : PRODUCT_UNITS_META[formUnitCode].defaultFactor,
         imageUrl: formImageUrl.trim(),
         shippingLabel: formShipping.trim() || 'Envío gratis 24h',
         variants: formVariants
@@ -456,13 +471,16 @@ export const SellerPanelView: React.FC<SellerPanelViewProps> = ({
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'tienda_extension_weallytumex.sql';
+      a.download = 'tienda_extension_db_k7m2x9.sql';
       document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      try {
+        a.click();
+      } finally {
+        a.parentNode?.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
       setFeedbackMsg(
-        'Archivo tienda_extension_weallytumex.sql descargado para importar en tu BD u619026678_weallytumex.'
+        'Archivo tienda_extension_db_k7m2x9.sql descargado para importar en tu BD u619026678_db_k7m2x9.'
       );
     } catch (err) {
       setFeedbackMsg(err instanceof Error ? err.message : 'Error al exportar SQL.');
@@ -482,9 +500,12 @@ export const SellerPanelView: React.FC<SellerPanelViewProps> = ({
       a.href = url;
       a.download = filename;
       document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      try {
+        a.click();
+      } finally {
+        a.parentNode?.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
       setFeedbackMsg(`Archivo ${filename} descargado para tu servidor Hostinger (PHP + MySQL).`);
     } catch (err) {
       setFeedbackMsg(err instanceof Error ? err.message : `Error al descargar ${filename}.`);
@@ -572,9 +593,12 @@ export const SellerPanelView: React.FC<SellerPanelViewProps> = ({
       a.href = url;
       a.download = filename || `sunat_${kind}_${id}.XML`;
       document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      try {
+        a.click();
+      } finally {
+        a.parentNode?.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
       setFeedbackMsg(`XML UBL 2.1 (${filename}) descargado correctamente.`);
     } catch (err) {
       setFeedbackMsg(err instanceof Error ? err.message : 'Error al descargar XML.');
@@ -1148,7 +1172,7 @@ export const SellerPanelView: React.FC<SellerPanelViewProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Stock</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Stock (unid. base)</label>
                 <input
                   type="number"
                   min="0"
@@ -1157,6 +1181,56 @@ export const SellerPanelView: React.FC<SellerPanelViewProps> = ({
                   onChange={(e) => setFormStock(e.target.value)}
                   className="w-full px-3 py-2 text-sm font-mono bg-[#FAF9F7] border border-slate-200 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
                 />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-[#FAF9F7] border border-slate-200/80">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Unidad de medida base
+                </label>
+                <select
+                  value={formUnitCode}
+                  onChange={(e) => {
+                    const nextCode = e.target.value as ProductUnitCode;
+                    setFormUnitCode(nextCode);
+                    if (nextCode === 'BX') {
+                      setFormUnitsPerPack((prev) => (Number(prev) > 1 ? prev : '12'));
+                    } else {
+                      setFormUnitsPerPack(String(PRODUCT_UNITS_META[nextCode].defaultFactor));
+                    }
+                  }}
+                  aria-label="Unidad de medida del producto"
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
+                >
+                  {(Object.keys(PRODUCT_UNITS_META) as ProductUnitCode[]).map((code) => (
+                    <option key={code} value={code}>
+                      {PRODUCT_UNITS_META[code].label} ({code})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  {formUnitCode === 'BX' ? 'Cantidad por caja (unidades)' : 'Equivalencia en unidades'}
+                </label>
+                {formUnitCode === 'BX' ? (
+                  <input
+                    type="number"
+                    min="1"
+                    required
+                    value={formUnitsPerPack}
+                    onChange={(e) => setFormUnitsPerPack(e.target.value)}
+                    placeholder="Ej. 24"
+                    aria-label="Cantidad de unidades por caja"
+                    className="w-full px-3 py-2 text-sm font-mono bg-white border border-[#1D4ED8]/40 rounded-xl focus:outline-none focus:border-[#1D4ED8]"
+                  />
+                ) : (
+                  <div className="px-3 py-2 text-sm font-mono text-slate-600 bg-slate-100/80 border border-slate-200 rounded-xl">
+                    {PRODUCT_UNITS_META[formUnitCode].defaultFactor} unid. por{' '}
+                    {PRODUCT_UNITS_META[formUnitCode].shortLabel}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1272,7 +1346,12 @@ export const SellerPanelView: React.FC<SellerPanelViewProps> = ({
                               {p.name}
                             </p>
                             <p className="text-xs text-slate-500">
-                              {p.category} · <span className="font-mono">{p.sku}</span>
+                              {p.category} · <span className="font-mono">{p.sku}</span> ·{' '}
+                              <span className="font-mono text-slate-700">
+                                {PRODUCT_UNITS_META[p.unitCode || 'NIU']?.label || 'Unidades'}
+                                {(p.unitCode === 'BX' || (p.unitsPerPack || 1) > 1) &&
+                                  ` (x${p.unitsPerPack || 1})`}
+                              </span>
                             </p>
                           </div>
                         </div>
@@ -1704,20 +1783,20 @@ export const SellerPanelView: React.FC<SellerPanelViewProps> = ({
         />
       )}
 
-      {/* TAB 4: Hostinger PHP + MySQL SUNAT Integration (u619026678_weallytumex) */}
+      {/* TAB 4: Hostinger PHP + MySQL SUNAT Integration (u619026678_db_k7m2x9) */}
       {activeTab === 'hostinger' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
           <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-7 space-y-5">
             <div className="flex items-center gap-2.5 text-[#1D4ED8]">
               <Database className="w-5 h-5" />
               <h2 className="font-display text-xl font-semibold text-slate-900">
-                Conector PHP + MySQL para tu ERP SUNAT (u619026678_weallytumex)
+                Conector PHP + MySQL para tu ERP SUNAT (u619026678_db_k7m2x9)
               </h2>
             </div>
 
             <p className="text-sm text-slate-600 leading-relaxed">
               Esta tienda está mapeada columna por columna con tu base de datos{' '}
-              <span className="font-mono font-semibold text-slate-800">u619026678_weallytumex</span>{' '}
+              <span className="font-mono font-semibold text-slate-800">u619026678_db_k7m2x9</span>{' '}
               en Hostinger. Los productos que ya creaste en tu ERP aparecen en la web, y cada compra
               online se guarda automáticamente en <span className="font-mono">cliente</span>,{' '}
               <span className="font-mono">venta</span> (como proforma lista para emitir Boleta 03 o
@@ -1785,6 +1864,14 @@ export const SellerPanelView: React.FC<SellerPanelViewProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => handleDownloadBridgeFile('crear_base_datos_completa.sql')}
+                className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-xl transition-colors"
+              >
+                <Download className="w-4 h-4" />
+                <span>SQL crear BD completa</span>
+              </button>
+              <button
+                type="button"
                 onClick={handleDownloadHostingerSql}
                 className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-slate-800 bg-[#FAF9F7] hover:bg-slate-100 border border-slate-200 rounded-xl transition-colors"
               >
@@ -1795,7 +1882,7 @@ export const SellerPanelView: React.FC<SellerPanelViewProps> = ({
           </div>
 
           <div className="lg:col-span-5 bg-slate-900 text-slate-100 rounded-2xl p-6 font-mono text-xs overflow-x-auto">
-            <p className="text-slate-400 mb-3">Mapeo exacto en u619026678_weallytumex</p>
+            <p className="text-slate-400 mb-3">Mapeo exacto en u619026678_db_k7m2x9</p>
             <pre className="leading-relaxed text-slate-200 whitespace-pre-wrap">{`-- 1. Catálogo compartido (tabla existente)
 SELECT codigo, codigointerno, nombre,
   precio, stock_actual, categoria, imagen

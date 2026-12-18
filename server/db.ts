@@ -21,6 +21,7 @@ import type {
   PagoRecibido,
   PaymentMethod,
   Product,
+  ProductUnitCode,
   ProveedorErp,
   StoreLocal,
   StoreStats,
@@ -35,7 +36,7 @@ import type {
   UbigeoEntry,
   UsuarioErp,
 } from '../src/types';
-import { SUNAT_GRE_MOTIVOS, SUNAT_NC_MOTIVOS } from '../src/types';
+import { PRODUCT_UNITS_META, SUNAT_GRE_MOTIVOS, SUNAT_NC_MOTIVOS } from '../src/types';
 import {
   buildCreditNoteXml,
   buildDespatchAdviceXml,
@@ -54,7 +55,7 @@ const db = new Database(DB_PATH);
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
 
-// Initialize relational schema aligned with Hostinger MySQL u619026678_weallytumex
+// Initialize relational schema aligned with Hostinger MySQL u619026678_db_k7m2x9
 db.exec(`
   CREATE TABLE IF NOT EXISTS locales (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -281,6 +282,16 @@ db.exec(`
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
+  CREATE TABLE IF NOT EXISTS venta_formas_pago (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_id INTEGER NOT NULL,
+    forma TEXT NOT NULL,
+    monto REAL NOT NULL,
+    nro_operacion TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+  );
+
   CREATE TABLE IF NOT EXISTS clientes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     tipodoc TEXT NOT NULL DEFAULT '1',
@@ -458,6 +469,27 @@ if (!emisorCols.some((c) => c.name === 'jsonpe_token')) {
   db.exec("ALTER TABLE emisor_config ADD COLUMN jsonpe_token TEXT NOT NULL DEFAULT ''");
 }
 
+const prodCols = db.prepare('PRAGMA table_info(products)').all() as Array<{ name: string }>;
+const prodColNames = new Set(prodCols.map((c) => c.name));
+if (!prodColNames.has('unit_code')) {
+  db.exec("ALTER TABLE products ADD COLUMN unit_code TEXT NOT NULL DEFAULT 'NIU'");
+}
+if (!prodColNames.has('units_per_pack')) {
+  db.exec('ALTER TABLE products ADD COLUMN units_per_pack INTEGER NOT NULL DEFAULT 1');
+}
+
+const orderItemCols = db.prepare('PRAGMA table_info(order_items)').all() as Array<{ name: string }>;
+const orderItemColNames = new Set(orderItemCols.map((c) => c.name));
+if (!orderItemColNames.has('unit_code')) {
+  db.exec("ALTER TABLE order_items ADD COLUMN unit_code TEXT NOT NULL DEFAULT 'NIU'");
+}
+if (!orderItemColNames.has('unit_factor')) {
+  db.exec('ALTER TABLE order_items ADD COLUMN unit_factor INTEGER NOT NULL DEFAULT 1');
+}
+if (!orderItemColNames.has('base_quantity')) {
+  db.exec('ALTER TABLE order_items ADD COLUMN base_quantity INTEGER NOT NULL DEFAULT 1');
+}
+
 const orderCols = db.prepare('PRAGMA table_info(orders)').all() as Array<{ name: string }>;
 const colNames = new Set(orderCols.map((c) => c.name));
 const missingOrderCols: Array<[string, string]> = [
@@ -514,6 +546,11 @@ function mapEmisorRow(row: Record<string, unknown>): EmisorConfig {
 }
 
 function mapProductRow(row: Record<string, unknown>): Product {
+  const rawUnit = String(row.unit_code || 'NIU');
+  const unitCode: ProductUnitCode = ['NIU', 'DEC', 'DZN', 'CEN', 'BX'].includes(rawUnit)
+    ? (rawUnit as ProductUnitCode)
+    : 'NIU';
+  const unitsPerPack = Math.max(1, Number(row.units_per_pack || PRODUCT_UNITS_META[unitCode].defaultFactor));
   return {
     id: Number(row.id),
     sku: String(row.sku),
@@ -532,6 +569,8 @@ function mapProductRow(row: Record<string, unknown>): Product {
     specs: JSON.parse(String(row.specs_json || '[]')) as string[],
     variants: JSON.parse(String(row.variants_json || '[]')) as string[],
     featured: Boolean(row.featured),
+    unitCode,
+    unitsPerPack,
     createdAt: String(row.created_at),
   };
 }
@@ -545,15 +584,26 @@ function mapOrderRow(row: Record<string, unknown>): Order {
     .prepare('SELECT * FROM tracking_events WHERE order_id = ? ORDER BY id ASC')
     .all(orderId) as Record<string, unknown>[];
 
-  const items: OrderItem[] = itemRows.map((ir) => ({
-    id: Number(ir.id),
-    productId: Number(ir.product_id),
-    name: String(ir.name),
-    imageUrl: String(ir.image_url),
-    variant: String(ir.variant),
-    unitPrice: Number(ir.unit_price),
-    quantity: Number(ir.quantity),
-  }));
+  const items: OrderItem[] = itemRows.map((ir) => {
+    const rawUnit = String(ir.unit_code || 'NIU');
+    const unitCode: ProductUnitCode = ['NIU', 'DEC', 'DZN', 'CEN', 'BX'].includes(rawUnit)
+      ? (rawUnit as ProductUnitCode)
+      : 'NIU';
+    const unitFactor = Math.max(1, Number(ir.unit_factor || 1));
+    const qty = Number(ir.quantity);
+    return {
+      id: Number(ir.id),
+      productId: Number(ir.product_id),
+      name: String(ir.name),
+      imageUrl: String(ir.image_url),
+      variant: String(ir.variant),
+      unitCode,
+      unitFactor,
+      baseQuantity: Number(ir.base_quantity || qty * unitFactor),
+      unitPrice: Number(ir.unit_price),
+      quantity: qty,
+    };
+  });
 
   const trackingEvents: TrackingEvent[] = eventRows.map((er) => ({
     id: Number(er.id),
@@ -580,6 +630,24 @@ function mapOrderRow(row: Record<string, unknown>): Order {
   const xmlFilename = String(row.xml_filename || '');
   const xmlContent = String(row.xml_content || '');
 
+  const formaRows = db
+    .prepare('SELECT id, forma, monto, nro_operacion FROM venta_formas_pago WHERE order_id = ? ORDER BY id ASC')
+    .all(orderId) as Record<string, unknown>[];
+
+  const formasPago = formaRows.map((fr) => {
+    const f = String(fr.forma || 'contra_entrega');
+    const metodo: PaymentMethod = ['visa', 'credito', 'yape', 'plin', 'contra_entrega'].includes(f)
+      ? (f as PaymentMethod)
+      : 'contra_entrega';
+    return {
+      id: Number(fr.id),
+      metodo,
+      forma: f,
+      monto: Number(fr.monto),
+      nroOperacion: String(fr.nro_operacion || ''),
+    };
+  });
+
   return {
     id: orderId,
     trackingCode: String(row.tracking_code),
@@ -599,6 +667,7 @@ function mapOrderRow(row: Record<string, unknown>): Order {
     shippingReference: String(row.shipping_reference || ''),
     paymentMethod: String(row.payment_method) as PaymentMethod,
     paymentDetails: String(row.payment_details),
+    formasPago,
     subtotal: Number(row.subtotal),
     opGravadas,
     igvAmount,
@@ -742,7 +811,7 @@ function buildOrderXmlItems(order: Order): SunatVentaDetalleXmlItem[] {
       codigo: String(it.productId),
       descripcion: `${it.name} (${it.variant})`,
       cantidad: qty,
-      unidad: 'NIU',
+      unidad: it.unitCode || 'NIU',
       valorUnitario: valorUnit,
       precioUnitario: precioUnit,
       igv: igvLine,
@@ -1630,14 +1699,24 @@ export const storeDb = {
     specs: string[];
     variants: string[];
     featured: boolean;
+    unitCode?: ProductUnitCode;
+    unitsPerPack?: number;
   }): Product {
+    const unitCode: ProductUnitCode = data.unitCode && ['NIU', 'DEC', 'DZN', 'CEN', 'BX'].includes(data.unitCode)
+      ? data.unitCode
+      : 'NIU';
+    const unitsPerPack =
+      unitCode === 'BX'
+        ? Math.max(1, Math.floor(Number(data.unitsPerPack || 1)))
+        : PRODUCT_UNITS_META[unitCode].defaultFactor;
+
     const result = db
       .prepare(
         `INSERT INTO products (
           sku, name, brand, category, description, price, compare_at_price,
           stock, image_url, image_position, rating, review_count, shipping_label,
-          specs_json, variants_json, featured
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'center', 5.0, 1, ?, ?, ?, ?)`
+          specs_json, variants_json, featured, unit_code, units_per_pack
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'center', 5.0, 1, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         data.sku,
@@ -1652,7 +1731,9 @@ export const storeDb = {
         data.shippingLabel,
         JSON.stringify(data.specs),
         JSON.stringify(data.variants),
-        data.featured ? 1 : 0
+        data.featured ? 1 : 0,
+        unitCode,
+        unitsPerPack
       );
     return this.getProductById(Number(result.lastInsertRowid))!;
   },
@@ -1673,16 +1754,28 @@ export const storeDb = {
       specs: string[];
       variants: string[];
       featured: boolean;
+      unitCode: ProductUnitCode;
+      unitsPerPack: number;
     }>
   ): Product | null {
     const existing = this.getProductById(id);
     if (!existing) return null;
 
+    const nextUnitCode: ProductUnitCode =
+      data.unitCode && ['NIU', 'DEC', 'DZN', 'CEN', 'BX'].includes(data.unitCode)
+        ? data.unitCode
+        : existing.unitCode || 'NIU';
+    const nextUnitsPerPack =
+      nextUnitCode === 'BX'
+        ? Math.max(1, Math.floor(Number(data.unitsPerPack ?? existing.unitsPerPack ?? 1)))
+        : PRODUCT_UNITS_META[nextUnitCode].defaultFactor;
+
     db.prepare(
       `UPDATE products SET
         sku = ?, name = ?, brand = ?, category = ?, description = ?,
         price = ?, compare_at_price = ?, stock = ?, image_url = ?,
-        shipping_label = ?, specs_json = ?, variants_json = ?, featured = ?
+        shipping_label = ?, specs_json = ?, variants_json = ?, featured = ?,
+        unit_code = ?, units_per_pack = ?
        WHERE id = ?`
     ).run(
       data.sku ?? existing.sku,
@@ -1698,6 +1791,8 @@ export const storeDb = {
       JSON.stringify(data.specs ?? existing.specs),
       JSON.stringify(data.variants ?? existing.variants),
       data.featured !== undefined ? (data.featured ? 1 : 0) : existing.featured ? 1 : 0,
+      nextUnitCode,
+      nextUnitsPerPack,
       id
     );
 
@@ -2107,16 +2202,21 @@ export const storeDb = {
       const comprobanteId = Number(res.lastInsertRowid);
 
       const insertItem = db.prepare(
-        `INSERT INTO order_items (order_id, product_id, name, image_url, variant, unit_price, quantity)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO order_items (order_id, product_id, name, image_url, variant, unit_code, unit_factor, base_quantity, unit_price, quantity)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       for (const it of proforma.items) {
+        const uCode = it.unitCode || 'NIU';
+        const uFactor = Math.max(1, it.unitFactor || 1);
         insertItem.run(
           comprobanteId,
           it.productId,
           it.name,
           it.imageUrl,
           it.variant,
+          uCode,
+          uFactor,
+          it.baseQuantity || it.quantity * uFactor,
           it.unitPrice,
           it.quantity
         );
@@ -2740,7 +2840,7 @@ export const storeDb = {
       averageTicket: totalOrders > 0 ? totalRevenue / totalOrders : 0,
       pendingProformas: Number(profRow.cnt || 0),
       emittedInvoices: Number(invRow.cnt || 0),
-      dbEngine: 'SQLite (Local) / MySQL u619026678_weallytumex (Hostinger)',
+      dbEngine: 'SQLite (Local) / MySQL u619026678_db_k7m2x9 (Hostinger)',
       hostingerCompatible: 'Compatible 1:1 con tu ERP PHP + MySQL SUNAT',
     };
   },
@@ -2757,7 +2857,7 @@ export const storeDb = {
 
     const lines: string[] = [
       '-- ============================================================================',
-      '-- SCRIPT DE INTEGRACION CON TU BASE DE DATOS SUNAT: u619026678_weallytumex',
+      '-- SCRIPT DE INTEGRACION CON TU BASE DE DATOS SUNAT: u619026678_db_k7m2x9',
       `-- Generado: ${new Date().toISOString()}`,
       '-- ============================================================================',
       extSql,
@@ -2769,8 +2869,10 @@ export const storeDb = {
 
     const products = this.listProducts();
     for (const p of products) {
+      const uCode = p.unitCode || 'NIU';
+      const uPack = Math.max(1, p.unitsPerPack || 1);
       lines.push(
-        `INSERT INTO \`producto\` (\`codigointerno\`, \`nombre\`, \`precio\`, \`tipo_precio\`, \`precio_incluye_igv\`, \`codigoafectacion\`, \`unidad\`, \`cantidad_presentacion\`, \`requiere_serie\`, \`stock_actual\`, \`descripcion\`, \`categoria\`, \`stock_minimo\`, \`imagen\`, \`estado\`) VALUES (${esc(p.sku)}, ${esc(p.name)}, ${p.price.toFixed(2)}, '01', 1, '10', 'NIU', 1, 0, ${p.stock.toFixed(2)}, ${esc(p.description)}, ${esc(p.category)}, 2, ${esc(p.imageUrl)}, 1) ON DUPLICATE KEY UPDATE \`nombre\`=VALUES(\`nombre\`), \`precio\`=VALUES(\`precio\`), \`stock_actual\`=VALUES(\`stock_actual\`), \`imagen\`=VALUES(\`imagen\`);`
+        `INSERT INTO \`producto\` (\`codigointerno\`, \`nombre\`, \`precio\`, \`tipo_precio\`, \`precio_incluye_igv\`, \`codigoafectacion\`, \`unidad\`, \`cantidad_presentacion\`, \`requiere_serie\`, \`stock_actual\`, \`descripcion\`, \`categoria\`, \`stock_minimo\`, \`imagen\`, \`estado\`) VALUES (${esc(p.sku)}, ${esc(p.name)}, ${p.price.toFixed(2)}, '01', 1, '10', ${esc(uCode)}, ${uPack}, 0, ${p.stock.toFixed(2)}, ${esc(p.description)}, ${esc(p.category)}, 2, ${esc(p.imageUrl)}, 1) ON DUPLICATE KEY UPDATE \`nombre\`=VALUES(\`nombre\`), \`precio\`=VALUES(\`precio\`), \`unidad\`=VALUES(\`unidad\`), \`cantidad_presentacion\`=VALUES(\`cantidad_presentacion\`), \`stock_actual\`=VALUES(\`stock_actual\`), \`imagen\`=VALUES(\`imagen\`);`
       );
     }
 
@@ -2793,10 +2895,17 @@ export const storeDb = {
     localId: number;
     formaPago: 'Contado' | 'Credito';
     metodoPago: PaymentMethod;
+    formasPago?: Array<{ metodo: PaymentMethod; monto: number; nroOperacion?: string }>;
     cuotas?: number;
     frecuencia?: 'semanal' | 'quincenal' | 'mensual';
     cuotaInicial?: number;
-    items: Array<{ productId: number; quantity: number; unitPrice?: number }>;
+    items: Array<{
+      productId: number;
+      quantity: number;
+      unitCode?: ProductUnitCode;
+      unitFactor?: number;
+      unitPrice?: number;
+    }>;
   }): Order {
     const tx = db.transaction(() => {
       if (!input.items || input.items.length === 0) {
@@ -2817,6 +2926,9 @@ export const storeDb = {
         name: string;
         imageUrl: string;
         variant: string;
+        unitCode: ProductUnitCode;
+        unitFactor: number;
+        baseQuantity: number;
         unitPrice: number;
         quantity: number;
       }> = [];
@@ -2825,17 +2937,37 @@ export const storeDb = {
         const prod = this.getProductById(reqItem.productId);
         if (!prod) throw new Error(`Producto #${reqItem.productId} no encontrado.`);
         const qty = Math.max(1, Math.floor(reqItem.quantity));
-        if (prod.stock < qty) {
-          throw new Error(`Stock insuficiente para ${prod.name} (disponible: ${prod.stock}).`);
+        const unitCode: ProductUnitCode =
+          reqItem.unitCode && ['NIU', 'DEC', 'DZN', 'CEN', 'BX'].includes(reqItem.unitCode)
+            ? reqItem.unitCode
+            : prod.unitCode || 'NIU';
+        const prodFactorBase = Math.max(1, prod.unitsPerPack || 1);
+        const unitFactor =
+          unitCode === 'BX'
+            ? Math.max(1, Math.floor(Number(reqItem.unitFactor || (prod.unitCode === 'BX' ? prodFactorBase : 12))))
+            : PRODUCT_UNITS_META[unitCode].defaultFactor;
+        const baseQuantity = qty * unitFactor;
+        if (prod.stock < baseQuantity) {
+          throw new Error(
+            `Stock insuficiente para ${prod.name}: requiere ${baseQuantity} unid. (${qty} x ${PRODUCT_UNITS_META[unitCode].label} x${unitFactor}), disponible ${prod.stock} unid.`
+          );
         }
+        const computedUnitPrice = Number(((prod.price / prodFactorBase) * unitFactor).toFixed(2));
         const unitPrice =
-          reqItem.unitPrice && reqItem.unitPrice > 0 ? Number(reqItem.unitPrice) : prod.price;
+          reqItem.unitPrice && reqItem.unitPrice > 0 ? Number(reqItem.unitPrice) : computedUnitPrice;
         total += unitPrice * qty;
+        const unitLabelText =
+          unitFactor > 1
+            ? `${PRODUCT_UNITS_META[unitCode].label} (x${unitFactor})`
+            : PRODUCT_UNITS_META[unitCode].label;
         verifiedItems.push({
           productId: prod.id,
           name: prod.name,
           imageUrl: prod.imageUrl,
-          variant: prod.variants[0] || 'Estándar',
+          variant: unitLabelText,
+          unitCode,
+          unitFactor,
+          baseQuantity,
           unitPrice,
           quantity: qty,
         });
@@ -2851,6 +2983,62 @@ export const storeDb = {
       const fechaEmision = now.toISOString().slice(0, 10);
       const horaEmision = now.toISOString().slice(11, 19);
 
+      const methodLabels: Record<PaymentMethod, string> = {
+        contra_entrega: 'Efectivo',
+        yape: 'Yape',
+        plin: 'Plin',
+        visa: 'Visa',
+        credito: 'Tarjeta Crédito',
+      };
+
+      const splitPayments = (input.formasPago || [])
+        .map((fp) => ({
+          metodo: fp.metodo,
+          monto: Number(Number(fp.monto || 0).toFixed(2)),
+          nroOperacion: (fp.nroOperacion || '').trim(),
+        }))
+        .filter((fp) => fp.monto > 0);
+
+      let cuotaInicial = 0;
+      if (splitPayments.length > 0) {
+        cuotaInicial = Number(
+          splitPayments.reduce((acc, fp) => acc + fp.monto, 0).toFixed(2)
+        );
+        if (cuotaInicial - total > 0.01) {
+          throw new Error(
+            `La suma de los pagos (S/ ${cuotaInicial.toFixed(2)}) no puede superar el total (S/ ${total.toFixed(2)}).`
+          );
+        }
+        cuotaInicial = Math.min(total, cuotaInicial);
+      } else if (input.formaPago === 'Credito') {
+        cuotaInicial = Math.min(total, Math.max(0, Number(input.cuotaInicial || 0)));
+        if (cuotaInicial > 0) {
+          splitPayments.push({ metodo: input.metodoPago, monto: cuotaInicial, nroOperacion: '' });
+        }
+      } else {
+        cuotaInicial = total;
+        splitPayments.push({ metodo: input.metodoPago, monto: total, nroOperacion: '' });
+      }
+
+      const balanceDue = Number(Math.max(0, total - cuotaInicial).toFixed(2));
+      const primaryMethod: PaymentMethod = splitPayments[0]?.metodo || input.metodoPago;
+      const effectiveFormaPago: 'Contado' | 'Credito' =
+        balanceDue > 0 || input.formaPago === 'Credito' ? 'Credito' : 'Contado';
+
+      const splitSummary =
+        splitPayments.length > 0
+          ? splitPayments
+              .map(
+                (fp) =>
+                  `${methodLabels[fp.metodo]} S/ ${fp.monto.toFixed(2)}${fp.nroOperacion ? ` (${fp.nroOperacion})` : ''}`
+              )
+              .join(' + ')
+          : 'Sin adelanto';
+      const paymentDetailsText =
+        balanceDue > 0
+          ? `${splitSummary} · Saldo pendiente: S/ ${balanceDue.toFixed(2)}`
+          : splitSummary;
+
       let xmlFilename = '';
       let xmlContent = '';
       if (input.tipocomp === '01' || input.tipocomp === '03') {
@@ -2864,14 +3052,14 @@ export const storeDb = {
           return {
             item: idx + 1,
             codigo: `PROD-${String(it.productId).padStart(4, '0')}`,
-            descripcion: it.name,
+            descripcion: `${it.name} (${it.variant})`,
             cantidad: it.quantity,
-            unidad: 'NIU',
+            unidad: it.unitCode,
             valorUnitario: valorUnit,
             precioUnitario: it.unitPrice,
             igv,
             valorTotal,
-            importeTotal,
+            porcentajeIgv: 18,
           };
         });
         xmlContent = buildInvoiceXml(
@@ -2892,19 +3080,13 @@ export const storeDb = {
             opGravadas,
             igv: igvAmount,
             total,
-            formaPagoTipo: input.formaPago,
-            montoPendiente:
-              input.formaPago === 'Credito'
-                ? Math.max(0, total - Number(input.cuotaInicial || 0))
-                : 0,
+            formaPagoTipo: effectiveFormaPago,
+            montoPendiente: balanceDue,
           },
           xmlItems
         );
       }
 
-      const cuotaInicial =
-        input.formaPago === 'Credito' ? Math.max(0, Number(input.cuotaInicial || 0)) : total;
-      const balanceDue = Number(Math.max(0, total - cuotaInicial).toFixed(2));
       const trackingCode = `${allocated.serie}-${padCorrelativo(allocated.correlativo)}`;
 
       const orderRes = db
@@ -2933,8 +3115,8 @@ export const storeDb = {
           local?.nombre || 'Tienda Principal',
           input.direccion || local?.direccion || 'Lima',
           (input.ubigeo || '').trim(),
-          input.metodoPago,
-          `${input.formaPago} (${input.metodoPago})`,
+          primaryMethod,
+          paymentDetailsText,
           total,
           opGravadas,
           igvAmount,
@@ -2946,15 +3128,15 @@ export const storeDb = {
           allocated.serie,
           allocated.correlativo,
           (input.tipocomp === '01' || input.tipocomp === '03') ? 'aceptada' : 'pendiente',
-          input.formaPago === 'Contado' ? 1 : 0,
+          balanceDue <= 0 ? 1 : 0,
           xmlFilename,
           xmlContent
         );
 
       const orderId = Number(orderRes.lastInsertRowid);
       const insItem = db.prepare(
-        `INSERT INTO order_items (order_id, product_id, name, image_url, variant, unit_price, quantity)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO order_items (order_id, product_id, name, image_url, variant, unit_code, unit_factor, base_quantity, unit_price, quantity)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       const decStock = db.prepare('UPDATE products SET stock = stock - ? WHERE id = ?');
       const insKardex = db.prepare(
@@ -2969,10 +3151,13 @@ export const storeDb = {
           vi.name,
           vi.imageUrl,
           vi.variant,
+          vi.unitCode,
+          vi.unitFactor,
+          vi.baseQuantity,
           vi.unitPrice,
           vi.quantity
         );
-        decStock.run(vi.quantity, vi.productId);
+        decStock.run(vi.baseQuantity, vi.productId);
         const stRow = db.prepare('SELECT stock FROM products WHERE id = ?').get(vi.productId) as
           | { stock: number }
           | undefined;
@@ -2980,9 +3165,9 @@ export const storeDb = {
           vi.productId,
           local?.id || 1,
           trackingCode,
-          `Venta mostrador ${trackingCode} · ${businessName || 'Cliente'}`,
-          vi.quantity,
-          vi.unitPrice,
+          `Venta mostrador ${trackingCode} · ${vi.quantity} x ${vi.variant} (${vi.baseQuantity} unid.)`,
+          vi.baseQuantity,
+          Number((vi.unitPrice / vi.unitFactor).toFixed(2)),
           Number(stRow?.stock || 0)
         );
       }
@@ -3017,19 +3202,24 @@ export const storeDb = {
         );
       }
 
-      if (cuotaInicial > 0) {
-        db.prepare(
-          `INSERT INTO pagos_recibidos (order_id, comprobante_ref, cliente_nombre, cliente_doc, monto, moneda, tipo, metodo_pago, comprobante_pago, observacion)
-           VALUES (?, ?, ?, ?, ?, 'PEN', ?, ?, ?, ?)`
-        ).run(
+      const insForma = db.prepare(
+        `INSERT INTO venta_formas_pago (order_id, forma, monto, nro_operacion) VALUES (?, ?, ?, ?)`
+      );
+      const insPagoRec = db.prepare(
+        `INSERT INTO pagos_recibidos (order_id, comprobante_ref, cliente_nombre, cliente_doc, monto, moneda, tipo, metodo_pago, comprobante_pago, observacion)
+         VALUES (?, ?, ?, ?, ?, 'PEN', ?, ?, ?, ?)`
+      );
+      for (const fp of splitPayments) {
+        insForma.run(orderId, fp.metodo, fp.monto, fp.nroOperacion);
+        insPagoRec.run(
           orderId,
           trackingCode,
           businessName || 'Cliente Tienda',
           docNumber,
-          cuotaInicial,
-          input.formaPago === 'Credito' ? 'CREDITO_INICIAL' : 'CONTADO',
-          input.metodoPago,
-          trackingCode,
+          fp.monto,
+          balanceDue > 0 ? (input.formaPago === 'Credito' ? 'CREDITO_INICIAL' : 'ADELANTO') : 'CONTADO',
+          methodLabels[fp.metodo],
+          fp.nroOperacion || trackingCode,
           `Emisión directa ${trackingCode}`
         );
       }

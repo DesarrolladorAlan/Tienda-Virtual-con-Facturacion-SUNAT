@@ -1,7 +1,7 @@
 <?php
 /**
  * Conector API PHP 8+ (PDO MySQL) para integrar la Tienda Virtual
- * directamente con tu base de datos SUNAT `u619026678_weallytumex`.
+ * directamente con tu base de datos SUNAT `u619026678_db_k7m2x9`.
  *
  * Lee y escribe directamente en:
  *  - producto / stock_local / locales
@@ -1099,7 +1099,7 @@ try {
             'averageTicket' => $totalOrders > 0 ? $totalRev / $totalOrders : 0,
             'pendingProformas' => (int) ($profRow['cnt'] ?? 0),
             'emittedInvoices' => (int) ($invRow['cnt'] ?? 0),
-            'dbEngine' => 'MySQL 8 / MariaDB Hostinger (u619026678_weallytumex)',
+            'dbEngine' => 'MySQL 8 / MariaDB Hostinger (u619026678_db_k7m2x9)',
             'hostingerCompatible' => 'Conectado directamente a tu ERP PHP + SUNAT',
         ]);
     }

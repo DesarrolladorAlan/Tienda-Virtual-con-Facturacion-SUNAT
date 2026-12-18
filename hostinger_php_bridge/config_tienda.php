@@ -6,7 +6,7 @@
  */
 
 define('DB_HOST', getenv('DB_HOST') ?: 'localhost');
-define('DB_NAME', getenv('DB_NAME') ?: 'u619026678_weallytumex');
+define('DB_NAME', getenv('DB_NAME') ?: 'u619026678_db_k7m2x9');
 define('DB_USER', getenv('DB_USER') ?: 'REEMPLAZAR_USUARIO_MYSQL');
 define('DB_PASS', getenv('DB_PASS') ?: 'REEMPLAZAR_PASSWORD_MYSQL');
 define('DB_CHARSET', 'utf8mb4');

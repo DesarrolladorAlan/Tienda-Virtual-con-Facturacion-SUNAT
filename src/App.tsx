@@ -255,8 +255,13 @@ export function App() {
       return;
     }
 
-    const permission = await Notification.requestPermission();
-    const granted = permission === 'granted';
+    let granted = false;
+    try {
+      const permission = await Notification.requestPermission();
+      granted = permission === 'granted';
+    } catch {
+      granted = false;
+    }
     setPushEnabled(granted);
     pushIncomingNotification({
       id: `perm_${Date.now()}`,

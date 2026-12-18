@@ -361,10 +361,12 @@ export const SunatDocumentModal: React.FC<SunatDocumentModalProps> = ({
                     <p>
                       <span className="text-slate-500">Forma de Pago: </span>
                       <span className="font-semibold">
-                        {PAYMENT_METHOD_LABELS[o.paymentMethod]}
-                        {o.balanceDueOnDelivery > 0
-                          ? ` (Adelanto ${formatPEN(o.paidUpfront)} / Saldo ${formatPEN(o.balanceDueOnDelivery)})`
-                          : ' · Contado'}
+                        {o.paymentDetails || PAYMENT_METHOD_LABELS[o.paymentMethod]}
+                        {!o.paymentDetails.includes('Saldo') && o.balanceDueOnDelivery > 0
+                          ? ` (Pagado ${formatPEN(o.paidUpfront)} / Saldo ${formatPEN(o.balanceDueOnDelivery)})`
+                          : o.balanceDueOnDelivery <= 0
+                            ? ' · Contado'
+                            : ''}
                       </span>
                     </p>
                     <p>
@@ -388,7 +390,7 @@ export const SunatDocumentModal: React.FC<SunatDocumentModalProps> = ({
                     {o.items.map((it, idx) => (
                       <tr key={idx}>
                         <td className="py-2.5 px-3 font-mono tabular-nums">{it.quantity}</td>
-                        <td className="py-2.5 px-3 font-mono">NIU</td>
+                        <td className="py-2.5 px-3 font-mono">{it.unitCode || 'NIU'}</td>
                         <td className="py-2.5 px-3">
                           {it.name} <span className="text-slate-500">({it.variant})</span>
                         </td>

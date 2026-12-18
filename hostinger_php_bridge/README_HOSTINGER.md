@@ -1,4 +1,4 @@
-# Integración de la Tienda Virtual con tu ERP PHP + MySQL SUNAT (`u619026678_weallytumex`)
+# Integración de la Tienda Virtual con tu ERP PHP + MySQL SUNAT (`u619026678_db_k7m2x9`)
 
 Estos archivos conectan directamente el catálogo de productos, stock por local, clientes, pedidos web (proformas SUNAT) y pagos contra entrega con tu base de datos existente en Hostinger sin alterar ninguna de tus tablas actuales.
 
@@ -14,7 +14,7 @@ Estos archivos conectan directamente el catálogo de productos, stock por local,
    - Desde tu sistema PHP de facturación (`ventas.php` / `proforma.php`) o desde el Panel Vendedor de la tienda, conviertes esa proforma en Boleta (`03` / `B001`) o Factura (`01` / `F001`) electrónica ante SUNAT, y emites Guías de Remisión (`09` / `T001`) o Notas de Crédito (`07` / `FC01` / `BC01`).
 
 ## Pasos rápidos en Hostinger
-1. Entra a **phpMyAdmin** en tu hPanel, selecciona `u619026678_weallytumex` e importa `tienda_extension.sql`.
+1. Entra a **phpMyAdmin** en tu hPanel, selecciona `u619026678_db_k7m2x9` e importa `tienda_extension.sql`.
 2. Edita `config_tienda.php` con tu usuario y contraseña de MySQL de Hostinger.
 3. Compila el frontend con `npm run build` y sube el contenido de `dist/` junto con `api.php`, `config_tienda.php` y `.htaccess` a tu carpeta pública en Hostinger (por ejemplo `public_html/tienda/` o la raíz `public_html/`).
 4. Si tus imágenes actuales del ERP se guardan en otra carpeta (ej. `../sistema/uploads/productos/`), ajusta `TIENDA_ERP_IMAGE_PREFIX` en `config_tienda.php`.

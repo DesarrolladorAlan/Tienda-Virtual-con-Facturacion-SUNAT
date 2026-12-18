@@ -23,6 +23,7 @@ import {
 import {
   formatPEN,
   formatSunatCorrelativo,
+  PRODUCT_UNITS_META,
   SUNAT_DOC_LABELS,
   type ClienteErp,
   type CompraErp,
@@ -35,6 +36,7 @@ import {
   type PagoRecibido,
   type PaymentMethod,
   type Product,
+  type ProductUnitCode,
   type ProveedorErp,
   type StoreLocal,
   type SunatDocType,
@@ -43,6 +45,7 @@ import {
   type UsuarioErp,
 } from '../types';
 import type { SunatModalDocument } from './SunatDocumentModal';
+import { ProductIncrementalSearch } from './ProductIncrementalSearch';
 
 export type ErpSectionId =
   | 'productos'
@@ -179,14 +182,67 @@ export const ErpModulesTabs: React.FC<ErpModulesProps> = ({
   const [posUbigeo, setPosUbigeo] = useState('');
   const [posLocalId, setPosLocalId] = useState<number>(locales[0]?.id || 1);
   const [posFormaPago, setPosFormaPago] = useState<'Contado' | 'Credito'>('Contado');
-  const [posMetodoPago, setPosMetodoPago] = useState<PaymentMethod>('contra_entrega');
+  const [posPagos, setPosPagos] = useState<
+    Array<{ id: number; metodo: PaymentMethod; monto: string; nroOperacion: string }>
+  >([{ id: 1, metodo: 'contra_entrega', monto: '', nroOperacion: '' }]);
+  const [posPagosManual, setPosPagosManual] = useState(false);
   const [posCuotas, setPosCuotas] = useState('3');
   const [posFrecuencia, setPosFrecuencia] = useState<'semanal' | 'quincenal' | 'mensual'>('mensual');
-  const [posCuotaInicial, setPosCuotaInicial] = useState('0');
-  const [posItems, setPosItems] = useState<Array<{ productId: number; quantity: number }>>([]);
+  const [posItems, setPosItems] = useState<
+    Array<{
+      rowId: string;
+      productId: number;
+      quantity: number;
+      unitCode: ProductUnitCode;
+      unitFactor: number;
+      unitPrice: number;
+    }>
+  >([]);
   const [posSelProd, setPosSelProd] = useState<number>(products[0]?.id || 0);
   const [posSelQty, setPosSelQty] = useState('1');
   const [posLookupBusy, setPosLookupBusy] = useState(false);
+
+  const addPosProductRow = (prod: Product, qtyToAdd: number) => {
+    const qty = Math.max(1, Math.floor(qtyToAdd || 1));
+    const defaultUnit: ProductUnitCode = prod.unitCode || 'NIU';
+    const defaultFactor =
+      defaultUnit === 'BX'
+        ? Math.max(1, prod.unitsPerPack || 12)
+        : PRODUCT_UNITS_META[defaultUnit].defaultFactor;
+    const defaultPrice = Number(prod.price.toFixed(2));
+
+    setPosItems((prev) => {
+      const idx = prev.findIndex((x) => x.productId === prod.id && x.unitCode === defaultUnit);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = { ...copy[idx], quantity: copy[idx].quantity + qty };
+        return copy;
+      }
+      return [
+        ...prev,
+        {
+          rowId: `${prod.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          productId: prod.id,
+          quantity: qty,
+          unitCode: defaultUnit,
+          unitFactor: defaultFactor,
+          unitPrice: defaultPrice,
+        },
+      ];
+    });
+  };
+
+  const posTotalAmount = posItems.reduce((acc, it) => acc + it.unitPrice * it.quantity, 0);
+
+  // Mantener sincronizado el monto único cuando el usuario aún no personalizó pagos parciales
+  useEffect(() => {
+    if (!posPagosManual && posPagos.length === 1 && posFormaPago === 'Contado') {
+      const nextVal = posTotalAmount > 0 ? posTotalAmount.toFixed(2) : '';
+      setPosPagos((prev) =>
+        prev.length === 1 && prev[0].monto !== nextVal ? [{ ...prev[0], monto: nextVal }] : prev
+      );
+    }
+  }, [posTotalAmount, posPagosManual, posPagos.length, posFormaPago]);
 
   const handlePosDocLookup = async (overrideType?: SunatDocType, overrideNum?: string) => {
     const t = overrideType || posDocType;
@@ -219,6 +275,22 @@ export const ErpModulesTabs: React.FC<ErpModulesProps> = ({
       onFeedback('Agrega al menos un producto al comprobante.');
       return;
     }
+    const formasPagoPayload = posPagos
+      .map((fp) => ({
+        metodo: fp.metodo,
+        monto: Number(fp.monto || 0),
+        nroOperacion: fp.nroOperacion.trim(),
+      }))
+      .filter((fp) => fp.monto > 0);
+
+    const sumPagos = formasPagoPayload.reduce((acc, fp) => acc + fp.monto, 0);
+    if (sumPagos - posTotalAmount > 0.01) {
+      onFeedback(
+        `La suma de los pagos (${formatPEN(sumPagos)}) no puede superar el total (${formatPEN(posTotalAmount)}).`
+      );
+      return;
+    }
+
     const res = await fetch('/api/admin/staff-sales', {
       method: 'POST',
       headers: authHeaders(),
@@ -231,11 +303,18 @@ export const ErpModulesTabs: React.FC<ErpModulesProps> = ({
         ubigeo: posUbigeo,
         localId: posLocalId,
         formaPago: posFormaPago,
-        metodoPago: posMetodoPago,
+        metodoPago: formasPagoPayload[0]?.metodo || 'contra_entrega',
+        formasPago: formasPagoPayload,
         cuotas: Number(posCuotas || 1),
         frecuencia: posFrecuencia,
-        cuotaInicial: Number(posCuotaInicial || 0),
-        items: posItems,
+        cuotaInicial: sumPagos,
+        items: posItems.map((it) => ({
+          productId: it.productId,
+          quantity: it.quantity,
+          unitCode: it.unitCode,
+          unitFactor: it.unitFactor,
+          unitPrice: it.unitPrice,
+        })),
       }),
     });
     const data = await res.json();
@@ -248,6 +327,8 @@ export const ErpModulesTabs: React.FC<ErpModulesProps> = ({
     setPosName('');
     setPosDireccion('');
     setPosUbigeo('');
+    setPosPagos([{ id: Date.now(), metodo: 'contra_entrega', monto: '', nroOperacion: '' }]);
+    setPosPagosManual(false);
     await onRefreshAll();
     onOpenDocModal({ kind: 'venta', doc: data as Order });
     onFeedback(`Documento ${data.serie}-${formatSunatCorrelativo(data.correlativo)} emitido.`);
@@ -633,10 +714,12 @@ export const ErpModulesTabs: React.FC<ErpModulesProps> = ({
   // =========================================================================
 
   if (section === 'pos_proforma') {
-    const posTotal = posItems.reduce((acc, it) => {
-      const p = products.find((x) => x.id === it.productId);
-      return acc + (p ? p.price * it.quantity : 0);
-    }, 0);
+    const posTotal = posTotalAmount;
+    const totalPagado = Number(
+      posPagos.reduce((acc, fp) => acc + Math.max(0, Number(fp.monto || 0)), 0).toFixed(2)
+    );
+    const saldoPendiente = Number(Math.max(0, posTotal - totalPagado).toFixed(2));
+    const excesoPago = totalPagado - posTotal > 0.01;
 
     return (
       <div className="space-y-6">
@@ -774,43 +857,39 @@ export const ErpModulesTabs: React.FC<ErpModulesProps> = ({
           </div>
 
           <div className="pt-3 border-t border-slate-100 space-y-3">
-            <p className="text-xs font-semibold text-slate-900">Detalle de productos</p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-900">Detalle de productos</p>
+              <span className="text-[11px] text-slate-500">
+                Búsqueda incremental por código (SKU) o nombre ({products.length} en catálogo)
+              </span>
+            </div>
             <div className="flex flex-wrap gap-2">
-              <select
-                value={posSelProd || products[0]?.id || 0}
-                onChange={(e) => setPosSelProd(Number(e.target.value))}
-                className="flex-1 min-w-[220px] px-3 py-2 text-xs bg-[#FAF9F7] border border-slate-200 rounded-lg"
-              >
-                {products.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.sku} · {p.name} ({formatPEN(p.price)} · Stock: {p.stock})
-                  </option>
-                ))}
-              </select>
+              <ProductIncrementalSearch
+                products={products}
+                selectedProductId={posSelProd || products[0]?.id || 0}
+                onSelect={(p) => setPosSelProd(p.id)}
+                onQuickAdd={(p) => {
+                  addPosProductRow(p, Number(posSelQty || 1));
+                }}
+                placeholder="Escribe código SKU o nombre del producto..."
+              />
               <input
                 type="number"
                 min="1"
                 value={posSelQty}
                 onChange={(e) => setPosSelQty(e.target.value)}
+                aria-label="Cantidad de producto"
                 className="w-20 px-3 py-2 text-xs font-mono bg-[#FAF9F7] border border-slate-200 rounded-lg"
               />
               <button
                 type="button"
                 onClick={() => {
                   const pid = posSelProd || products[0]?.id;
-                  if (!pid) return;
-                  const qty = Math.max(1, Number(posSelQty || 1));
-                  setPosItems((prev) => {
-                    const idx = prev.findIndex((x) => x.productId === pid);
-                    if (idx >= 0) {
-                      const copy = [...prev];
-                      copy[idx] = { ...copy[idx], quantity: copy[idx].quantity + qty };
-                      return copy;
-                    }
-                    return [...prev, { productId: pid, quantity: qty }];
-                  });
+                  const target = products.find((p) => p.id === pid);
+                  if (!target) return;
+                  addPosProductRow(target, Number(posSelQty || 1));
                 }}
-                className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold bg-slate-900 text-white rounded-lg"
+                className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold bg-slate-900 hover:bg-[#1D4ED8] text-white rounded-lg transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Agregar
@@ -818,11 +897,12 @@ export const ErpModulesTabs: React.FC<ErpModulesProps> = ({
             </div>
 
             {posItems.length > 0 && (
-              <div className="border border-slate-200 rounded-xl overflow-hidden">
+              <div className="border border-slate-200 rounded-xl overflow-x-auto">
                 <table className="w-full text-xs">
                   <thead className="bg-slate-50 text-slate-600">
                     <tr>
-                      <th className="text-left px-3 py-2">Producto</th>
+                      <th className="text-left px-3 py-2">Código / Producto</th>
+                      <th className="text-left px-3 py-2">Unidad de medida</th>
                       <th className="text-right px-3 py-2">Cant.</th>
                       <th className="text-right px-3 py-2">P. Unit</th>
                       <th className="text-right px-3 py-2">Subtotal</th>
@@ -833,19 +913,132 @@ export const ErpModulesTabs: React.FC<ErpModulesProps> = ({
                     {posItems.map((it) => {
                       const prod = products.find((p) => p.id === it.productId);
                       if (!prod) return null;
+                      const prodBaseFactor = Math.max(1, prod.unitsPerPack || 1);
+                      const baseEq = it.quantity * it.unitFactor;
+                      const exceedsStock = baseEq > prod.stock;
                       return (
-                        <tr key={it.productId}>
-                          <td className="px-3 py-2 font-medium text-slate-900">{prod.name}</td>
-                          <td className="px-3 py-2 text-right font-mono">{it.quantity}</td>
-                          <td className="px-3 py-2 text-right font-mono">{formatPEN(prod.price)}</td>
-                          <td className="px-3 py-2 text-right font-mono font-semibold">
-                            {formatPEN(prod.price * it.quantity)}
+                        <tr key={it.rowId}>
+                          <td className="px-3 py-2 font-medium text-slate-900">
+                            <span className="font-mono text-[11px] text-slate-500 mr-2">
+                              {prod.sku}
+                            </span>
+                            {prod.name}
+                            <p className="text-[10px] text-slate-500 font-normal">
+                              Stock disp.: {prod.stock} unid. base
+                            </p>
+                          </td>
+                          <td className="px-3 py-2">
+                            <div className="flex items-center gap-1.5">
+                              <select
+                                value={it.unitCode}
+                                onChange={(e) => {
+                                  const nextCode = e.target.value as ProductUnitCode;
+                                  const nextFactor =
+                                    nextCode === 'BX'
+                                      ? prod.unitCode === 'BX'
+                                        ? Math.max(1, prod.unitsPerPack || 12)
+                                        : 12
+                                      : PRODUCT_UNITS_META[nextCode].defaultFactor;
+                                  const nextPrice = Number(
+                                    ((prod.price / prodBaseFactor) * nextFactor).toFixed(2)
+                                  );
+                                  setPosItems((prev) =>
+                                    prev.map((x) =>
+                                      x.rowId === it.rowId
+                                        ? {
+                                            ...x,
+                                            unitCode: nextCode,
+                                            unitFactor: nextFactor,
+                                            unitPrice: nextPrice,
+                                          }
+                                        : x
+                                    )
+                                  );
+                                }}
+                                aria-label={`Unidad de medida para ${prod.name}`}
+                                className="px-2 py-1 text-xs bg-[#FAF9F7] border border-slate-200 rounded-md"
+                              >
+                                <option value="NIU">Unidades (x1)</option>
+                                <option value="DEC">Decenas (x10)</option>
+                                <option value="DZN">Docenas (x12)</option>
+                                <option value="CEN">Cientos (x100)</option>
+                                <option value="BX">Cajas (x{it.unitCode === 'BX' ? it.unitFactor : prod.unitCode === 'BX' ? prod.unitsPerPack || 12 : 12})</option>
+                              </select>
+                              {it.unitCode === 'BX' && (
+                                <input
+                                  type="number"
+                                  min="1"
+                                  value={it.unitFactor}
+                                  onChange={(e) => {
+                                    const nextFactor = Math.max(1, Number(e.target.value || 1));
+                                    const nextPrice = Number(
+                                      ((prod.price / prodBaseFactor) * nextFactor).toFixed(2)
+                                    );
+                                    setPosItems((prev) =>
+                                      prev.map((x) =>
+                                        x.rowId === it.rowId
+                                          ? { ...x, unitFactor: nextFactor, unitPrice: nextPrice }
+                                          : x
+                                      )
+                                    );
+                                  }}
+                                  title="Unidades por caja"
+                                  aria-label={`Unidades por caja para ${prod.name}`}
+                                  className="w-14 px-1.5 py-1 text-right font-mono text-xs bg-white border border-[#1D4ED8]/40 rounded-md"
+                                />
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2 text-right">
+                            <input
+                              type="number"
+                              min="1"
+                              value={it.quantity}
+                              onChange={(e) => {
+                                const nextQty = Math.max(1, Number(e.target.value || 1));
+                                setPosItems((prev) =>
+                                  prev.map((x) =>
+                                    x.rowId === it.rowId ? { ...x, quantity: nextQty } : x
+                                  )
+                                );
+                              }}
+                              aria-label={`Cantidad para ${prod.name}`}
+                              className="w-16 px-2 py-1 text-right font-mono bg-[#FAF9F7] border border-slate-200 rounded-md"
+                            />
+                            <p
+                              className={`text-[10px] font-mono mt-0.5 ${
+                                exceedsStock ? 'text-rose-600 font-semibold' : 'text-slate-500'
+                              }`}
+                            >
+                              = {baseEq} unid.{exceedsStock ? ' (Excede)' : ''}
+                            </p>
+                          </td>
+                          <td className="px-3 py-2 text-right">
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0.01"
+                              value={it.unitPrice}
+                              onChange={(e) => {
+                                const nextP = Math.max(0.01, Number(e.target.value || 0));
+                                setPosItems((prev) =>
+                                  prev.map((x) =>
+                                    x.rowId === it.rowId ? { ...x, unitPrice: nextP } : x
+                                  )
+                                );
+                              }}
+                              aria-label={`Precio unitario para ${prod.name}`}
+                              className="w-24 px-2 py-1 text-right font-mono bg-[#FAF9F7] border border-slate-200 rounded-md"
+                            />
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono font-semibold whitespace-nowrap">
+                            {formatPEN(it.unitPrice * it.quantity)}
                           </td>
                           <td className="px-2 py-2 text-right">
                             <button
                               type="button"
                               onClick={() =>
-                                setPosItems((prev) => prev.filter((x) => x.productId !== it.productId))
+                                setPosItems((prev) => prev.filter((x) => x.rowId !== it.rowId))
                               }
                               className="text-rose-600 hover:underline"
                             >
@@ -861,85 +1054,234 @@ export const ErpModulesTabs: React.FC<ErpModulesProps> = ({
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-3 border-t border-slate-100">
-            <div>
-              <label className="block text-[11px] font-medium text-slate-600 mb-1">Condición</label>
-              <select
-                value={posFormaPago}
-                onChange={(e) => setPosFormaPago(e.target.value as 'Contado' | 'Credito')}
-                className="w-full px-3 py-2 text-xs bg-[#FAF9F7] border border-slate-200 rounded-lg"
-              >
-                <option value="Contado">Contado</option>
-                <option value="Credito">Crédito en cuotas</option>
-              </select>
+          <div className="pt-4 border-t border-slate-100 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-semibold text-slate-900">
+                  Formas de pago (uno o varios métodos) y saldo pendiente
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Ejemplo: S/ 579 en Efectivo + S/ 1,000 con Yape y el resto queda como saldo por cobrar.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <select
+                  value={posFormaPago}
+                  onChange={(e) => {
+                    const nextMode = e.target.value as 'Contado' | 'Credito';
+                    setPosFormaPago(nextMode);
+                    if (nextMode === 'Credito') setPosPagosManual(true);
+                  }}
+                  aria-label="Condición de venta"
+                  className="px-3 py-1.5 text-xs bg-[#FAF9F7] border border-slate-200 rounded-lg font-medium"
+                >
+                  <option value="Contado">Contado / Pago parcial</option>
+                  <option value="Credito">Crédito en cuotas</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPosPagosManual(true);
+                    setPosPagos((prev) => [
+                      ...prev,
+                      {
+                        id: Date.now() + Math.random(),
+                        metodo: prev.some((x) => x.metodo === 'yape') ? 'plin' : 'yape',
+                        monto: '',
+                        nroOperacion: '',
+                      },
+                    ]);
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#1D4ED8] bg-[#1D4ED8]/10 hover:bg-[#1D4ED8]/15 rounded-lg transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Añadir forma de pago</span>
+                </button>
+              </div>
             </div>
-            <div>
-              <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                Método de pago
-              </label>
-              <select
-                value={posMetodoPago}
-                onChange={(e) => setPosMetodoPago(e.target.value as PaymentMethod)}
-                className="w-full px-3 py-2 text-xs bg-[#FAF9F7] border border-slate-200 rounded-lg"
-              >
-                <option value="contra_entrega">Efectivo</option>
-                <option value="yape">Yape</option>
-                <option value="plin">Plin</option>
-                <option value="visa">Visa</option>
-                <option value="credito">Mastercard / Amex</option>
-              </select>
-            </div>
-            {posFormaPago === 'Credito' && (
-              <>
-                <div>
-                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                    Inicial (S/) / Cuotas
-                  </label>
-                  <div className="flex gap-1.5">
+
+            <div className="space-y-2">
+              {posPagos.map((fp, idx) => (
+                <div
+                  key={fp.id}
+                  className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center p-2.5 rounded-xl bg-[#FAF9F7] border border-slate-200/80"
+                >
+                  <div className="sm:col-span-3">
+                    <label className="block text-[10px] font-medium text-slate-500 mb-0.5">
+                      Método #{idx + 1}
+                    </label>
+                    <select
+                      value={fp.metodo}
+                      onChange={(e) => {
+                        const val = e.target.value as PaymentMethod;
+                        setPosPagos((prev) =>
+                          prev.map((row) => (row.id === fp.id ? { ...row, metodo: val } : row))
+                        );
+                      }}
+                      className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg"
+                    >
+                      <option value="contra_entrega">Efectivo</option>
+                      <option value="yape">Yape</option>
+                      <option value="plin">Plin</option>
+                      <option value="visa">Visa (Tarjeta)</option>
+                      <option value="credito">Mastercard / Amex</option>
+                    </select>
+                  </div>
+
+                  <div className="sm:col-span-3">
+                    <label className="block text-[10px] font-medium text-slate-500 mb-0.5">
+                      Monto (S/)
+                    </label>
+                    <div className="flex gap-1">
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={fp.monto}
+                        onChange={(e) => {
+                          setPosPagosManual(true);
+                          const val = e.target.value;
+                          setPosPagos((prev) =>
+                            prev.map((row) => (row.id === fp.id ? { ...row, monto: val } : row))
+                          );
+                        }}
+                        placeholder="0.00"
+                        className="w-full min-w-0 px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-200 rounded-lg"
+                      />
+                      {saldoPendiente > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPosPagosManual(true);
+                            const current = Number(fp.monto || 0);
+                            const filled = Number((current + saldoPendiente).toFixed(2));
+                            setPosPagos((prev) =>
+                              prev.map((row) =>
+                                row.id === fp.id ? { ...row, monto: filled.toFixed(2) } : row
+                              )
+                            );
+                          }}
+                          title="Completar con el saldo pendiente"
+                          className="px-2 py-1 text-[10px] font-semibold bg-white border border-slate-200 hover:border-[#1D4ED8] text-slate-700 rounded-lg shrink-0"
+                        >
+                          Saldo
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="sm:col-span-4">
+                    <label className="block text-[10px] font-medium text-slate-500 mb-0.5">
+                      N.º operación / Referencia (opcional)
+                    </label>
                     <input
-                      type="number"
-                      step="0.01"
-                      value={posCuotaInicial}
-                      onChange={(e) => setPosCuotaInicial(e.target.value)}
-                      className="w-1/2 px-2 py-2 text-xs font-mono bg-[#FAF9F7] border border-slate-200 rounded-lg"
-                    />
-                    <input
-                      type="number"
-                      min="1"
-                      value={posCuotas}
-                      onChange={(e) => setPosCuotas(e.target.value)}
-                      className="w-1/2 px-2 py-2 text-xs font-mono bg-[#FAF9F7] border border-slate-200 rounded-lg"
+                      type="text"
+                      value={fp.nroOperacion}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setPosPagos((prev) =>
+                          prev.map((row) => (row.id === fp.id ? { ...row, nroOperacion: val } : row))
+                        );
+                      }}
+                      placeholder="Ej. OP-489120 o Caja 1"
+                      className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg"
                     />
                   </div>
+
+                  <div className="sm:col-span-2 flex justify-end pt-3 sm:pt-0">
+                    {posPagos.length > 1 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPosPagosManual(true);
+                          setPosPagos((prev) => prev.filter((row) => row.id !== fp.id));
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-rose-600 hover:bg-rose-50 rounded-lg"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Quitar</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPosPagosManual(true);
+                          setPosPagos([{ ...fp, monto: '0' }]);
+                        }}
+                        className="text-[11px] text-slate-500 hover:text-slate-800 underline"
+                      >
+                        Dejar todo saldo
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {posFormaPago === 'Credito' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-xl bg-amber-50/70 border border-amber-200">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                    N.º de cuotas para el saldo ({formatPEN(saldoPendiente)})
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={posCuotas}
+                    onChange={(e) => setPosCuotas(e.target.value)}
+                    className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-200 rounded-lg"
+                  />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                    Frecuencia
+                  <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                    Frecuencia de cuotas
                   </label>
                   <select
                     value={posFrecuencia}
                     onChange={(e) =>
                       setPosFrecuencia(e.target.value as 'semanal' | 'quincenal' | 'mensual')
                     }
-                    className="w-full px-3 py-2 text-xs bg-[#FAF9F7] border border-slate-200 rounded-lg"
+                    className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg"
                   >
                     <option value="semanal">Semanal</option>
                     <option value="quincenal">Quincenal</option>
                     <option value="mensual">Mensual</option>
                   </select>
                 </div>
-              </>
+              </div>
             )}
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
-            <div className="text-xs text-slate-600">
-              Total con IGV:{' '}
-              <strong className="font-mono text-base text-slate-900">{formatPEN(posTotal)}</strong>
+          <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-slate-100">
+            <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600">
+              <span>
+                Total con IGV:{' '}
+                <strong className="font-mono text-base text-slate-900">{formatPEN(posTotal)}</strong>
+              </span>
+              <span>
+                Pagado hoy:{' '}
+                <strong className="font-mono text-sm text-emerald-700">
+                  {formatPEN(totalPagado)}
+                </strong>
+              </span>
+              {excesoPago ? (
+                <span className="px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 font-semibold">
+                  Excede el total en {formatPEN(totalPagado - posTotal)}
+                </span>
+              ) : saldoPendiente > 0 ? (
+                <span className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 font-semibold font-mono">
+                  Saldo pendiente: {formatPEN(saldoPendiente)}
+                </span>
+              ) : posTotal > 0 ? (
+                <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold">
+                  Cancelado al 100%
+                </span>
+              ) : null}
             </div>
             <button
               type="submit"
-              className="px-5 py-2.5 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] rounded-xl inline-flex items-center gap-2"
+              disabled={excesoPago}
+              className="px-5 py-2.5 text-xs font-semibold text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:bg-slate-400 rounded-xl inline-flex items-center gap-2 transition-colors"
             >
               <CheckCircle2 className="w-4 h-4" />
               <span>Emitir {posComp === '10' ? 'Proforma' : posComp === '01' ? 'Factura' : 'Boleta'}</span>
@@ -1382,17 +1724,12 @@ export const ErpModulesTabs: React.FC<ErpModulesProps> = ({
           </div>
 
           <div className="flex flex-wrap gap-2 pt-2">
-            <select
-              value={compProdId || products[0]?.id || 0}
-              onChange={(e) => setCompProdId(Number(e.target.value))}
-              className="flex-1 min-w-[200px] px-3 py-2 text-xs bg-[#FAF9F7] border border-slate-200 rounded-lg"
-            >
-              {products.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.sku} · {p.name}
-                </option>
-              ))}
-            </select>
+            <ProductIncrementalSearch
+              products={products}
+              selectedProductId={compProdId || products[0]?.id || 0}
+              onSelect={(p) => setCompProdId(p.id)}
+              placeholder="Buscar producto por SKU o nombre..."
+            />
             <input
               type="number"
               min="1"
@@ -1801,17 +2138,18 @@ export const ErpModulesTabs: React.FC<ErpModulesProps> = ({
           </div>
 
           <div className="flex flex-wrap gap-2">
-            <select
-              value={trProdId || products[0]?.id || 0}
-              onChange={(e) => setTrProdId(Number(e.target.value))}
-              className="flex-1 min-w-[200px] px-3 py-2 text-xs bg-[#FAF9F7] border border-slate-200 rounded-lg"
-            >
-              {products.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.sku} · {p.name} (Stock: {p.stock})
-                </option>
-              ))}
-            </select>
+            <ProductIncrementalSearch
+              products={products}
+              selectedProductId={trProdId || products[0]?.id || 0}
+              onSelect={(p) => setTrProdId(p.id)}
+              onQuickAdd={(p) => {
+                setTrItems((prev) => [
+                  ...prev,
+                  { productId: p.id, cantidad: Math.max(1, Number(trQty || 1)) },
+                ]);
+              }}
+              placeholder="Buscar producto por SKU o nombre..."
+            />
             <input
               type="number"
               min="1"
